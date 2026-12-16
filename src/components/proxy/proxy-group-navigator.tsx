@@ -1,5 +1,5 @@
 import { Box, Button, Tooltip } from '@mui/material'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
 
 interface ProxyGroupNavigatorProps {
   proxyGroupNames: string[]
@@ -19,12 +19,12 @@ const getGroupDisplayChar = (groupName: string): string => {
   return firstChar || '?'
 }
 
-export const ProxyGroupNavigator = ({
+export const ProxyGroupNavigator = memo(function ProxyGroupNavigator({
   proxyGroupNames,
   onGroupLocation,
   enableHoverJump = true,
   hoverDelay = DEFAULT_HOVER_DELAY,
-}: ProxyGroupNavigatorProps) => {
+}: ProxyGroupNavigatorProps) {
   const lastHoveredRef = useRef<string | null>(null)
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -149,4 +149,4 @@ export const ProxyGroupNavigator = ({
       ))}
     </Box>
   )
-}
+})

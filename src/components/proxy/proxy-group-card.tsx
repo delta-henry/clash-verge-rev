@@ -1,22 +1,12 @@
-import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded'
 import BoltRounded from '@mui/icons-material/BoltRounded'
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded'
 import InboxRounded from '@mui/icons-material/InboxRounded'
-import {
-  alpha,
-  Box,
-  CircularProgress,
-  Collapse,
-  Tooltip,
-  Typography,
-} from '@mui/material'
-import { useTheme } from '@mui/material/styles'
+import { Box, Typography } from '@mui/material'
 import { memo, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useGroupsDelays } from '@/hooks/use-group-delays'
+import { useGroupDelaySnapshot } from '@/hooks/use-group-delays'
 import { useIconCache } from '@/hooks/use-icon-cache'
-import { useVerge } from '@/hooks/use-verge'
 import delayManager from '@/services/delay'
 import {
   findCurrentGroupMember,
@@ -24,27 +14,38 @@ import {
   type ProxyViewV1,
   type ResolvedProxyMember,
 } from '@/types/proxy-view'
-import { classifyDelay, DEFAULT_DELAY_TIMEOUT } from '@/utils/delay'
+import { classifyDelay } from '@/utils/delay'
 
 import { ProxyCardToolbar } from './proxy-card-toolbar'
 import {
+  estimateExpandedBodyHeight,
   formatProxyType,
-  memberOccurrenceKey,
+  getDelayColorClass,
   resolveGroupOccurrences,
   resolveSelectedChain,
 } from './proxy-cards-model'
 import { ProxyLatencyPreview } from './proxy-latency-preview'
-import { ProxyNodeCard } from './proxy-node-card'
-import { filterSort, isDelayFilter } from './use-filter-sort'
+import { filterSort } from './use-filter-sort'
 import type { HeadState } from './use-head-state'
+import {
+  VirtualNodeGrid,
+  type VirtualNodeGridHandle,
+} from './virtual-node-grid'
 
 interface Props {
   proxyView: ProxyViewV1
   group: ProxyGroupView
+  groupByName: ReadonlyMap<string, ProxyGroupView>
   headState: HeadState
   isOpen: boolean
+  isNearViewport: boolean
   isTesting: boolean
   globalSearchQuery: string
+  timeout: number
+  enableGroupIcon: boolean
+  defaultLatencyUrl: string
+  checkLabel: string
+  registerCardElement: (key: string, element: HTMLDivElement | null) => void
   onHeadState: (groupName: string, patch: Partial<HeadState>) => void
   onCheckAll: (groupName: string) => void
   onChangeProxy: (group: ProxyGroupView, member: ResolvedProxyMember) => void
@@ -55,22 +56,23 @@ const SELECTABLE_GROUP_TYPES = new Set(['Selector', 'URLTest', 'Fallback'])
 export const ProxyGroupCard = memo(function ProxyGroupCard({
   proxyView,
   group,
+  groupByName,
   headState,
   isOpen,
+  isNearViewport,
   isTesting,
   globalSearchQuery,
+  timeout,
+  enableGroupIcon,
+  defaultLatencyUrl,
+  checkLabel,
+  registerCardElement,
   onHeadState,
   onCheckAll,
   onChangeProxy,
 }: Props) {
   const { t } = useTranslation()
-  const theme = useTheme()
-  const isDark = theme.palette.mode === 'dark'
-  const { verge } = useVerge()
-  const gridContainerRef = useRef<HTMLDivElement>(null)
-
-  const enableGroupIcon = verge?.enable_group_icon ?? true
-  const timeout = verge?.default_latency_timeout || DEFAULT_DELAY_TIMEOUT
+  const gridRef = useRef<VirtualNodeGridHandle>(null)
   const canSelect = SELECTABLE_GROUP_TYPES.has(group.type)
 
   const iconCachePath = useIconCache({
@@ -79,9 +81,9 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
     enabled: enableGroupIcon,
   })
 
-  const groupNameList = useMemo(() => [group.name], [group.name])
-  const groupDelays = useGroupsDelays(groupNameList)
-  const delaySnapshot = groupDelays.get(group.name)
+  const delaySnapshot = useGroupDelaySnapshot(group.name)
+
+  const shouldRenderBody = isOpen && isNearViewport
 
   const allOccurrences = useMemo(
     () => resolveGroupOccurrences(proxyView, group),
@@ -89,8 +91,8 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
   )
 
   const selectedChain = useMemo(
-    () => resolveSelectedChain(proxyView, group),
-    [proxyView, group],
+    () => resolveSelectedChain(proxyView, group, groupByName),
+    [proxyView, group, groupByName],
   )
 
   const activeMember = useMemo(
@@ -112,7 +114,7 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
       : activeDelayState === 'timeout' || activeDelayState === 'error'
         ? delayManager.formatDelay(activeDelay, timeout)
         : null
-  const activeDelayColor = delayManager.formatDelayColor(activeDelay, timeout)
+  const activeDelayColorClass = getDelayColorClass(activeDelay, timeout)
 
   // If the top bar search matched members rather than the group title itself,
   // narrow the expanded node grid to the matching members as well.
@@ -129,7 +131,7 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
   }, [globalSearchQuery, group.name, group.type, headState.filterText])
 
   const visibleOccurrences = useMemo(() => {
-    if (!isOpen) return []
+    if (!shouldRenderBody) return []
     // Reading delaySnapshot keeps delay-sorted or delay-filtered lists fresh.
     void delaySnapshot
     return filterSort(
@@ -156,30 +158,29 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
     headState.filterText,
     headState.filterUseRegularExpression,
     headState.sortType,
-    isOpen,
+    shouldRenderBody,
     timeout,
   ])
 
-  // Subscribe cleanly when delay sorting or delay filtering is active.
-  const needsDelayRefresh =
-    isOpen && (headState.sortType === 1 || isDelayFilter(effectiveFilter))
-  void needsDelayRefresh
+  const cardRefCallback = useCallback(
+    (node: HTMLDivElement | null) => {
+      registerCardElement(group.name, node)
+    },
+    [group.name, registerCardElement],
+  )
 
   const handleToggle = () => {
     onHeadState(group.name, { open: !isOpen })
   }
 
   const handleLocate = useCallback(() => {
-    if (!group.now || !gridContainerRef.current) return
-    const items =
-      gridContainerRef.current.querySelectorAll<HTMLElement>('[data-node-name]')
-    for (const element of items) {
-      if (element.dataset.nodeName === group.now) {
-        element.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-        break
-      }
-    }
+    if (!group.now) return
+    gridRef.current?.scrollToNode(group.now)
   }, [group.now])
+
+  const handleCheckDelay = useCallback(() => {
+    onCheckAll(group.name)
+  }, [group.name, onCheckAll])
 
   const handleCheckAllClick = (event: React.MouseEvent) => {
     event.preventDefault()
@@ -207,258 +208,110 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
     return null
   }, [enableGroupIcon, group.icon, iconCachePath])
 
-  const cardBg = isDark ? '#252734' : '#ffffff'
+  const fixedTooltip =
+    group.type === 'URLTest' ? t('proxies.page.labels.delayCheckReset') : ''
+  const delayCheckLabel = t('proxies.page.tooltips.delayCheck')
 
   return (
-    <Box
+    <div
+      ref={cardRefCallback}
       data-group-card={group.name}
-      sx={{
-        borderRadius: '14px',
-        bgcolor: cardBg,
-        border: '1px solid',
-        borderColor: isOpen
-          ? alpha(theme.palette.primary.main, isDark ? 0.35 : 0.25)
-          : alpha(theme.palette.text.primary, isDark ? 0.1 : 0.08),
-        boxShadow: isDark
-          ? '0 2px 10px rgba(0, 0, 0, 0.22)'
-          : '0 1px 3px rgba(15, 23, 42, 0.04)',
-        overflow: 'hidden',
-        transition: 'border-color 160ms ease, box-shadow 160ms ease',
-        '&:hover': {
-          borderColor: alpha(theme.palette.primary.main, isDark ? 0.45 : 0.35),
-        },
-      }}
+      className={`cvr-proxy-card${isOpen ? ' is-open' : ''}`}
     >
-      <Box
+      <div
+        className="cvr-proxy-card__header"
         onClick={handleToggle}
         onContextMenu={(event) => {
           event.preventDefault()
           event.stopPropagation()
           onCheckAll(group.name)
         }}
-        sx={{
-          px: 2,
-          pt: 1.75,
-          pb: isOpen ? 1.25 : 1.75,
-          cursor: 'pointer',
-          userSelect: 'none',
-        }}
       >
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 1.25,
-            minWidth: 0,
-          }}
-        >
+        <div className="cvr-proxy-card__row">
           {iconSrc && (
-            <Box
-              component="img"
+            <img
               src={iconSrc}
               alt={group.name}
-              sx={{
-                width: 28,
-                height: 28,
-                borderRadius: '7px',
-                objectFit: 'contain',
-                flexShrink: 0,
-              }}
+              className="cvr-proxy-card__icon"
+              loading="lazy"
             />
           )}
 
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'baseline',
-                gap: 1,
-                minWidth: 0,
-              }}
-            >
-              <Tooltip title={group.name} enterDelay={500}>
-                <Typography
-                  variant="subtitle1"
-                  noWrap
-                  sx={{
-                    fontSize: '15px',
-                    fontWeight: 700,
-                    lineHeight: 1.35,
-                    color: 'text.primary',
-                  }}
-                >
-                  {group.name}
-                </Typography>
-              </Tooltip>
-
-              <Typography
-                variant="caption"
-                noWrap
-                sx={{
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  letterSpacing: '0.03em',
-                  textTransform: 'uppercase',
-                  fontVariantNumeric: 'tabular-nums',
-                  color: 'text.secondary',
-                  opacity: 0.72,
-                  flexShrink: 0,
-                }}
-              >
+          <div className="cvr-proxy-card__meta">
+            <div className="cvr-proxy-card__title-line">
+              <span className="cvr-proxy-card__title" title={group.name}>
+                {group.name}
+              </span>
+              <span className="cvr-proxy-card__type">
                 {formatProxyType(group.type)} · {group.members.length}
-              </Typography>
-            </Box>
+              </span>
+            </div>
 
             {selectedChain.length > 0 && (
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 0.5,
-                  mt: 0.4,
-                  minWidth: 0,
-                  color: 'text.secondary',
-                }}
-              >
-                <Box
-                  component="span"
-                  sx={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    bgcolor: 'primary.main',
-                    flexShrink: 0,
-                  }}
-                />
-                <Box
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 0.4,
-                    minWidth: 0,
-                    overflow: 'hidden',
-                  }}
+              <div className="cvr-proxy-card__chain">
+                <span className="cvr-proxy-card__chain-dot" />
+                <div
+                  className="cvr-proxy-card__chain-steps"
+                  title={selectedChain.join(' -> ')}
                 >
                   {selectedChain.map((step, index) => (
-                    <Box
+                    <span
                       key={`${group.name}-chain-${step}`}
-                      sx={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 0.4,
-                        minWidth:
-                          index === selectedChain.length - 1 ? 0 : undefined,
-                      }}
+                      className="cvr-proxy-card__chain-step"
                     >
                       {index > 0 && (
-                        <ArrowForwardRounded
-                          sx={{ fontSize: 12, opacity: 0.55, flexShrink: 0 }}
-                        />
+                        <span className="cvr-proxy-card__chain-arrow">→</span>
                       )}
-                      <Typography
-                        variant="caption"
-                        noWrap
-                        title={selectedChain.join(' -> ')}
-                        sx={{
-                          fontSize: '12.5px',
-                          fontWeight: index === 0 ? 500 : 400,
-                          color:
-                            index === 0 ? 'text.secondary' : 'text.disabled',
-                        }}
+                      <span
+                        className={`cvr-proxy-card__chain-text${
+                          index === 0 ? ' is-first' : ''
+                        }`}
                       >
                         {step}
-                      </Typography>
-                    </Box>
+                      </span>
+                    </span>
                   ))}
-                </Box>
+                </div>
                 {group.fixed && (
-                  <Tooltip
-                    title={
-                      group.type === 'URLTest'
-                        ? t('proxies.page.labels.delayCheckReset')
-                        : group.fixed
-                    }
-                    arrow
+                  <span
+                    className="cvr-proxy-card__pin"
+                    title={fixedTooltip || group.fixed}
                   >
-                    <Box component="span" sx={{ fontSize: 11, flexShrink: 0 }}>
-                      📌
-                    </Box>
-                  </Tooltip>
+                    📌
+                  </span>
                 )}
-              </Box>
+              </div>
             )}
-          </Box>
+          </div>
 
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 0.5,
-              flexShrink: 0,
-            }}
-          >
-            <Tooltip title={t('proxies.page.tooltips.delayCheck')} arrow>
-              <Box
-                component="button"
-                type="button"
-                onClick={handleCheckAllClick}
-                aria-label={t('proxies.page.tooltips.delayCheck')}
-                sx={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 0.35,
-                  minWidth: 44,
-                  height: 26,
-                  px: 1,
-                  border: 'none',
-                  borderRadius: '999px',
-                  cursor: 'pointer',
-                  fontSize: '11.5px',
-                  fontWeight: 600,
-                  fontVariantNumeric: 'tabular-nums',
-                  color: activeDelayText
-                    ? activeDelayColor || 'text.primary'
-                    : 'text.secondary',
-                  bgcolor: isDark
-                    ? alpha('#ffffff', 0.07)
-                    : alpha(theme.palette.text.primary, 0.055),
-                  transition: 'background-color 140ms ease',
-                  '&:hover': {
-                    bgcolor: alpha(
-                      theme.palette.primary.main,
-                      isDark ? 0.24 : 0.14,
-                    ),
-                    color: 'primary.main',
-                  },
-                }}
-              >
-                {isTesting ? (
-                  <CircularProgress size={13} thickness={5} />
-                ) : activeDelayText ? (
-                  activeDelayText
-                ) : (
-                  <BoltRounded sx={{ fontSize: 15 }} />
-                )}
-              </Box>
-            </Tooltip>
+          <div className="cvr-proxy-card__actions">
+            <button
+              type="button"
+              onClick={handleCheckAllClick}
+              aria-label={delayCheckLabel}
+              title={delayCheckLabel}
+              className={`cvr-proxy-card__delay-btn${
+                activeDelayText && activeDelayColorClass
+                  ? ` ${activeDelayColorClass}`
+                  : ''
+              }`}
+            >
+              {isTesting ? (
+                <span className="cvr-proxy-spinner cvr-proxy-spinner--md" />
+              ) : activeDelayText ? (
+                activeDelayText
+              ) : (
+                <BoltRounded sx={{ fontSize: 15 }} />
+              )}
+            </button>
 
-            <Box
-              sx={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 24,
-                height: 24,
-                color: 'text.secondary',
-                transition: 'transform 200ms ease',
-                transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-              }}
+            <span
+              className={`cvr-proxy-card__chevron${isOpen ? ' is-open' : ''}`}
             >
               <ExpandMoreRounded sx={{ fontSize: 18 }} />
-            </Box>
-          </Box>
-        </Box>
+            </span>
+          </div>
+        </div>
 
         {!isOpen && (
           <ProxyLatencyPreview
@@ -466,81 +319,71 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
             members={allOccurrences}
             activeName={group.now}
             selectable={canSelect}
+            timeout={timeout}
+            delaySnapshot={delaySnapshot}
             onSelectNode={canSelect ? handleSelectMember : undefined}
           />
         )}
-      </Box>
+      </div>
 
-      <Collapse in={isOpen} timeout={180} unmountOnExit>
-        <Box sx={{ px: 2, pb: 1.75 }}>
-          <ProxyCardToolbar
-            delayGroupName={group.name}
-            stateKey={group.name}
-            defaultUrl={group.testUrl}
-            headState={headState}
-            showLocate={Boolean(group.now)}
-            onLocate={handleLocate}
-            onCheckDelay={() => onCheckAll(group.name)}
-            onHeadState={onHeadState}
+      {isOpen &&
+        (shouldRenderBody ? (
+          <div className="cvr-proxy-card__body">
+            <ProxyCardToolbar
+              delayGroupName={group.name}
+              stateKey={group.name}
+              defaultUrl={group.testUrl}
+              defaultLatencyUrl={defaultLatencyUrl}
+              headState={headState}
+              showLocate={Boolean(group.now)}
+              onLocate={handleLocate}
+              onCheckDelay={handleCheckDelay}
+              onHeadState={onHeadState}
+            />
+
+            {visibleOccurrences.length === 0 ? (
+              <Box
+                sx={{
+                  py: 3,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'text.secondary',
+                  gap: 0.5,
+                }}
+              >
+                <InboxRounded sx={{ fontSize: 28, opacity: 0.6 }} />
+                <Typography variant="caption">
+                  {t('proxies.page.empty.noProxies')}
+                </Typography>
+              </Box>
+            ) : (
+              <VirtualNodeGrid
+                ref={gridRef}
+                groupName={group.name}
+                occurrences={visibleOccurrences}
+                selectedName={group.now}
+                fixedName={group.fixed}
+                fixedTooltip={fixedTooltip}
+                showType={headState.showType}
+                timeout={timeout}
+                checkLabel={checkLabel}
+                onSelect={canSelect ? handleSelectMember : undefined}
+              />
+            )}
+          </div>
+        ) : (
+          <div
+            className="cvr-proxy-card__body cvr-proxy-card__placeholder"
+            style={{
+              height: estimateExpandedBodyHeight(
+                group.members.length,
+                headState.showType,
+              ),
+            }}
           />
-
-          {visibleOccurrences.length === 0 ? (
-            <Box
-              sx={{
-                py: 3,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'text.secondary',
-                gap: 0.5,
-              }}
-            >
-              <InboxRounded sx={{ fontSize: 28, opacity: 0.6 }} />
-              <Typography variant="caption">
-                {t('proxies.page.empty.noProxies')}
-              </Typography>
-            </Box>
-          ) : (
-            <Box
-              ref={gridContainerRef}
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(156px, 1fr))',
-                gap: 0.9,
-                maxHeight: 380,
-                overflowY: 'auto',
-                pr: 0.25,
-                pt: 0.5,
-              }}
-            >
-              {visibleOccurrences.map((occurrence) => {
-                const memberName = occurrence.member.ref.name
-                const isSelected = group.now === memberName
-                const isFixed = Boolean(
-                  group.fixed && group.fixed === memberName,
-                )
-                return (
-                  <ProxyNodeCard
-                    key={memberOccurrenceKey(group.name, occurrence)}
-                    groupName={group.name}
-                    member={occurrence.member}
-                    selected={isSelected}
-                    fixed={isFixed}
-                    fixedTooltip={
-                      group.type === 'URLTest'
-                        ? t('proxies.page.labels.delayCheckReset')
-                        : ''
-                    }
-                    showType={headState.showType}
-                    onSelect={canSelect ? handleSelectMember : undefined}
-                  />
-                )
-              })}
-            </Box>
-          )}
-        </Box>
-      </Collapse>
-    </Box>
+        ))}
+    </div>
   )
 })

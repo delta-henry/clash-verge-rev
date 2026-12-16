@@ -1,3 +1,5 @@
+import './proxy-cards.scss'
+
 import BoltRounded from '@mui/icons-material/BoltRounded'
 import CloseRounded from '@mui/icons-material/CloseRounded'
 import InboxRounded from '@mui/icons-material/InboxRounded'
@@ -57,12 +59,15 @@ import {
 import { debugLog } from '@/utils/debug'
 
 import {
+  buildGroupNameSet,
   buildProviderCardEntries,
   distributeIntoColumns,
   getCardGridColumnCount,
   matchesGroupSearch,
   matchesProviderSearch,
+  partitionProxyGroups,
   type ProviderCardEntry,
+  type ProxyGroupFolder,
   type ProxyViewTab,
 } from './proxy-cards-model'
 import type { ProxyChainItem } from './proxy-chain-model'
@@ -92,6 +97,8 @@ const ProxyGroupsChain = lazy(() =>
 
 const SCROLL_POSITIONS_KEY = 'proxy-scroll-positions'
 const ACTIVE_TAB_KEY = 'proxy-active-tab'
+const ACTIVE_FOLDER_KEY = 'proxy-active-folder'
+const DEFAULT_LATENCY_TEST_URL = 'http://cp.cloudflare.com/generate_204'
 
 type ScrollPositions = Record<string, number>
 let scrollPositionsCache: ScrollPositions | undefined
@@ -117,6 +124,16 @@ const readInitialTab = (): ProxyViewTab => {
     // Ignore storage read errors in restricted environments.
   }
   return 'groups'
+}
+
+const readInitialFolder = (): ProxyGroupFolder => {
+  try {
+    const saved = localStorage.getItem(ACTIVE_FOLDER_KEY)
+    if (saved === 'all' || saved === 'policy' || saved === 'node') return saved
+  } catch {
+    // Ignore storage read errors in restricted environments.
+  }
+  return 'all'
 }
 
 function useStableCallback<T extends (...args: any[]) => any>(fn: T): T {
@@ -440,10 +457,12 @@ function NormalProxyGroups(props: { mode: string }) {
   const { verge } = useVerge()
   const { proxyView } = useProxiesData()
   const { refreshProxy } = useAppRefreshers()
-  const [headStates, setListHeadState] = useHeadStateNew()
+  const [headStates, setListHeadState, setBatchHeadState] = useHeadStateNew()
   const emptyList = useEmptyRenderList()
 
   const [activeTab, setActiveTab] = useState<ProxyViewTab>(readInitialTab)
+  const [activeFolder, setActiveFolder] =
+    useState<ProxyGroupFolder>(readInitialFolder)
   const [searchQuery, setSearchQuery] = useState('')
   const [testingKeys, setTestingKeys] = useState<Record<string, boolean>>({})
   const [isTestingAll, setIsTestingAll] = useState(false)
@@ -451,15 +470,30 @@ function NormalProxyGroups(props: { mode: string }) {
     Record<string, boolean>
   >({})
   const [isUpdatingAllProviders, setIsUpdatingAllProviders] = useState(false)
-  const [containerWidth, setContainerWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1024,
+  const [maxColumnCount, setMaxColumnCount] = useState(() =>
+    getCardGridColumnCount(
+      typeof window !== 'undefined' ? window.innerWidth : 1024,
+      3,
+    ),
   )
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const pendingRevealRef = useRef<string | null>(null)
+  const cardElementsRef = useRef(new Map<string, HTMLDivElement>())
+  const visibleCardKeysRef = useRef(new Set<string>())
+  const [visibleCardKeys, setVisibleCardKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+  const observerRef = useRef<IntersectionObserver | null>(null)
+  const hasIntersectionObserver = typeof IntersectionObserver !== 'undefined'
 
   const timeout = verge?.default_latency_timeout || 10000
+  const enableGroupIcon = verge?.enable_group_icon ?? true
+  const defaultLatencyUrl =
+    verge?.default_latency_test?.trim() || DEFAULT_LATENCY_TEST_URL
+  const checkLabel = t('shared.actions.check')
   const globalGroupName = proxyView?.global?.name
+  const hasProxyView = Boolean(proxyView)
 
   const handleTabChange = useCallback((nextTab: ProxyViewTab) => {
     setActiveTab(nextTab)
@@ -470,19 +504,104 @@ function NormalProxyGroups(props: { mode: string }) {
     }
   }, [])
 
+  const handleFolderChange = useCallback((nextFolder: ProxyGroupFolder) => {
+    setActiveFolder(nextFolder)
+    try {
+      localStorage.setItem(ACTIVE_FOLDER_KEY, nextFolder)
+    } catch {
+      // Ignore storage write errors in restricted environments.
+    }
+  }, [])
+
+  const registerCardElement = useCallback(
+    (key: string, element: HTMLDivElement | null) => {
+      const elements = cardElementsRef.current
+      const previous = elements.get(key)
+      if (previous === element) return
+      if (previous) {
+        observerRef.current?.unobserve(previous)
+        elements.delete(key)
+        visibleCardKeysRef.current.delete(key)
+      }
+      if (element) {
+        element.dataset.visKey = key
+        elements.set(key, element)
+        observerRef.current?.observe(element)
+      }
+    },
+    [],
+  )
+
   useEffect(() => {
+    if (!hasProxyView) return
+    const root = scrollRef.current
+    if (!root || typeof IntersectionObserver === 'undefined') return
+
+    let rafId: number | null = null
+    const flushVisible = () => {
+      rafId = null
+      setVisibleCardKeys(new Set(visibleCardKeysRef.current))
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let changed = false
+        const visible = visibleCardKeysRef.current
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset.visKey
+          if (!key) continue
+          if (entry.isIntersecting) {
+            if (!visible.has(key)) {
+              visible.add(key)
+              changed = true
+            }
+          } else if (visible.delete(key)) {
+            changed = true
+          }
+        }
+        if (changed && rafId === null) {
+          rafId = requestAnimationFrame(flushVisible)
+        }
+      },
+      {
+        root,
+        rootMargin: '350px 0px',
+      },
+    )
+
+    observerRef.current = observer
+    for (const element of cardElementsRef.current.values()) {
+      observer.observe(element)
+    }
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      observer.disconnect()
+      if (observerRef.current === observer) {
+        observerRef.current = null
+      }
+    }
+  }, [hasProxyView])
+
+  useEffect(() => {
+    if (!hasProxyView) return
     const element = scrollRef.current
     if (!element || typeof ResizeObserver === 'undefined') return
 
     const observer = new ResizeObserver((entries) => {
       const next = entries[0]?.contentRect.width ?? element.clientWidth
-      if (next > 0) setContainerWidth(next)
+      if (next <= 0) return
+      const cols = getCardGridColumnCount(next, 3)
+      setMaxColumnCount((prev) => (prev === cols ? prev : cols))
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [hasProxyView])
 
-  const scrollPositionKey = `${mode}:cards:${activeTab}`
+  const scrollPositionKey =
+    activeTab === 'groups' && mode === 'rule'
+      ? `${mode}:cards:${activeTab}:${activeFolder}`
+      : `${mode}:cards:${activeTab}`
 
   const saveScrollPosition = useCallback(
     (scrollTop: number) => {
@@ -530,11 +649,22 @@ function NormalProxyGroups(props: { mode: string }) {
 
   const onHeadState = useCallback(
     (groupName: string, patch: Partial<HeadState>) => {
-      if (patch.open) refreshProxy().catch(console.error)
       setListHeadState(groupName, patch)
     },
-    [refreshProxy, setListHeadState],
+    [setListHeadState],
   )
+
+  const groupNameSet = useMemo(() => buildGroupNameSet(proxyView), [proxyView])
+
+  const groupByName = useMemo(() => {
+    const map = new Map<string, ProxyGroupView>()
+    if (!proxyView) return map
+    if (proxyView.global) map.set(proxyView.global.name, proxyView.global)
+    for (const group of proxyView.groups) {
+      map.set(group.name, group)
+    }
+    return map
+  }, [proxyView])
 
   const allPolicyGroups = useMemo(() => {
     if (!proxyView) return []
@@ -551,17 +681,29 @@ function NormalProxyGroups(props: { mode: string }) {
     return current?.kind === 'group' ? [global, current.group] : [global]
   }, [mode, proxyView])
 
+  const partitionedGroups = useMemo(
+    () => partitionProxyGroups(allPolicyGroups, groupNameSet),
+    [allPolicyGroups, groupNameSet],
+  )
+
+  const folderPolicyGroups = useMemo(() => {
+    if (mode !== 'rule') return allPolicyGroups
+    if (activeFolder === 'policy') return partitionedGroups.policyGroups
+    if (activeFolder === 'node') return partitionedGroups.nodeGroups
+    return partitionedGroups.all
+  }, [activeFolder, allPolicyGroups, mode, partitionedGroups])
+
   const allProviderEntries = useMemo(
     () => buildProviderCardEntries(proxyView),
     [proxyView],
   )
 
   const visiblePolicyGroups = useMemo(() => {
-    if (!searchQuery.trim()) return allPolicyGroups
-    return allPolicyGroups.filter((group) =>
+    if (!searchQuery.trim()) return folderPolicyGroups
+    return folderPolicyGroups.filter((group) =>
       matchesGroupSearch(group, searchQuery),
     )
-  }, [allPolicyGroups, searchQuery])
+  }, [folderPolicyGroups, searchQuery])
 
   const getProviderDisplayName = useCallback(
     (entry: ProviderCardEntry) =>
@@ -598,14 +740,24 @@ function NormalProxyGroups(props: { mode: string }) {
     [allProviderEntries.length, headStates],
   )
 
+  const syncGroupDelayUrl = useCallback(
+    (delayGroupName: string, stateKey: string, groupTestUrl?: string) => {
+      const customUrl = headStates[stateKey]?.testUrl?.trim()
+      delayManager.setUrl(
+        delayGroupName,
+        customUrl || groupTestUrl || defaultLatencyUrl,
+      )
+    },
+    [defaultLatencyUrl, headStates],
+  )
+
   const handleCheckGroup = useCallback(
     async (groupName: string) => {
       if (!proxyView) return
-      const group =
-        proxyView.groups.find(({ name }) => name === groupName) ??
-        (proxyView.global?.name === groupName ? proxyView.global : undefined)
+      const group = groupByName.get(groupName)
       if (!group) return
 
+      syncGroupDelayUrl(groupName, groupName, group.testUrl)
       const interactable = group.members
         .map((member) => resolveMember(proxyView, member))
         .filter(isInteractableMember)
@@ -614,17 +766,28 @@ function NormalProxyGroups(props: { mode: string }) {
       try {
         await delayManager.checkListDelay(interactable, groupName, timeout)
       } catch (error) {
-        console.error(`[ProxyGroups] 延迟测试出错，组: ${groupName}`, error)
+        console.error(
+          `[ProxyGroups] Delay test failed for group: ${groupName}`,
+          error,
+        )
       } finally {
         setTestingKeys((prev) => ({ ...prev, [groupName]: false }))
         refreshProxy().catch(console.error)
       }
     },
-    [proxyView, refreshProxy, timeout],
+    [groupByName, proxyView, refreshProxy, syncGroupDelayUrl, timeout],
+  )
+
+  const handleCheckGroupStable = useCallback(
+    (groupName: string) => {
+      void handleCheckGroup(groupName)
+    },
+    [handleCheckGroup],
   )
 
   const handleCheckProvider = useCallback(
     async (entry: ProviderCardEntry) => {
+      syncGroupDelayUrl(entry.delayGroup, entry.key)
       const interactable = entry.members
         .map(({ member }) => member)
         .filter(isInteractableMember)
@@ -646,24 +809,104 @@ function NormalProxyGroups(props: { mode: string }) {
         refreshProxy().catch(console.error)
       }
     },
-    [refreshProxy, timeout],
+    [refreshProxy, syncGroupDelayUrl, timeout],
+  )
+
+  const handleCheckProviderStable = useCallback(
+    (entry: ProviderCardEntry) => {
+      void handleCheckProvider(entry)
+    },
+    [handleCheckProvider],
   )
 
   const handleCheckAllVisible = useLockFn(async () => {
     if (isTestingAll) return
-    setIsTestingAll(true)
-    try {
-      if (activeTab === 'groups') {
-        await Promise.all(
-          visiblePolicyGroups.map((group) => handleCheckGroup(group.name)),
-        )
-      } else {
-        await Promise.all(
-          visibleProviderEntries.map((entry) => handleCheckProvider(entry)),
-        )
+
+    const batchEntries: Array<{
+      testingKey: string
+      group: string
+      proxies: ReturnType<typeof resolveMember>[]
+    }> = []
+
+    if (activeTab === 'groups') {
+      if (!proxyView) return
+      for (const group of visiblePolicyGroups) {
+        syncGroupDelayUrl(group.name, group.name, group.testUrl)
+        batchEntries.push({
+          testingKey: group.name,
+          group: group.name,
+          proxies: group.members.map((member) =>
+            resolveMember(proxyView, member),
+          ),
+        })
       }
+    } else {
+      for (const entry of visibleProviderEntries) {
+        syncGroupDelayUrl(entry.delayGroup, entry.key)
+        batchEntries.push({
+          testingKey: entry.key,
+          group: entry.delayGroup,
+          proxies: entry.members.map(({ member }) => member),
+        })
+      }
+    }
+
+    if (batchEntries.length === 0) return
+
+    const groupToTestingKey = new Map(
+      batchEntries.map((item) => [item.group, item.testingKey]),
+    )
+
+    setIsTestingAll(true)
+    setTestingKeys((prev) => {
+      const next = { ...prev }
+      for (const item of batchEntries) next[item.testingKey] = true
+      return next
+    })
+
+    const pendingDone = new Set<string>()
+    let flushTimer: ReturnType<typeof setTimeout> | null = null
+    const flushDone = () => {
+      flushTimer = null
+      if (pendingDone.size === 0) return
+      const doneKeys = [...pendingDone]
+      pendingDone.clear()
+      setTestingKeys((prev) => {
+        const next = { ...prev }
+        for (const key of doneKeys) next[key] = false
+        return next
+      })
+    }
+
+    try {
+      await delayManager.checkGroupsDelay(
+        batchEntries.map((item) => ({
+          group: item.group,
+          proxies: item.proxies.filter(isInteractableMember),
+        })),
+        timeout,
+        {
+          concurrency: 16,
+          onGroupDone: (group) => {
+            const testingKey = groupToTestingKey.get(group)
+            if (!testingKey) return
+            pendingDone.add(testingKey)
+            if (flushTimer === null) {
+              flushTimer = setTimeout(flushDone, 120)
+            }
+          },
+        },
+      )
     } finally {
+      if (flushTimer !== null) clearTimeout(flushTimer)
+      pendingDone.clear()
+      setTestingKeys((prev) => {
+        const next = { ...prev }
+        for (const item of batchEntries) next[item.testingKey] = false
+        return next
+      })
       setIsTestingAll(false)
+      refreshProxy().catch(console.error)
     }
   })
 
@@ -808,39 +1051,39 @@ function NormalProxyGroups(props: { mode: string }) {
     visibleProviderEntries,
   ])
 
+  const handleUpdateProviderStable = useCallback(
+    (providerName: string) => {
+      void handleUpdateProvider(providerName)
+    },
+    [handleUpdateProvider],
+  )
+
   const handleToggleExpandAll = useCallback(() => {
     const nextOpen = !anyExpanded
     if (activeTab === 'groups') {
-      for (const group of visiblePolicyGroups) {
-        setListHeadState(group.name, { open: nextOpen })
-      }
+      setBatchHeadState(
+        visiblePolicyGroups.map((group) => group.name),
+        { open: nextOpen },
+      )
     } else {
-      for (const entry of visibleProviderEntries) {
-        setListHeadState(entry.key, { open: nextOpen })
-      }
-    }
-    if (nextOpen) {
-      refreshProxy().catch(console.error)
+      setBatchHeadState(
+        visibleProviderEntries.map((entry) => entry.key),
+        { open: nextOpen },
+      )
     }
   }, [
     activeTab,
     anyExpanded,
-    refreshProxy,
-    setListHeadState,
+    setBatchHeadState,
     visiblePolicyGroups,
     visibleProviderEntries,
   ])
 
   const providerUnavailable = proxyView?.providerState === 'unavailable'
 
-  const groupColumnCount = getCardGridColumnCount(
-    containerWidth,
-    visiblePolicyGroups.length,
-  )
-  const providerColumnCount = getCardGridColumnCount(
-    containerWidth,
-    visibleProviderEntries.length,
-  )
+  const groupColumnCount = visiblePolicyGroups.length <= 1 ? 1 : maxColumnCount
+  const providerColumnCount =
+    visibleProviderEntries.length <= 1 ? 1 : maxColumnCount
 
   const groupColumns = useMemo(
     () => distributeIntoColumns(visiblePolicyGroups, groupColumnCount),
@@ -849,6 +1092,86 @@ function NormalProxyGroups(props: { mode: string }) {
   const providerColumns = useMemo(
     () => distributeIntoColumns(visibleProviderEntries, providerColumnCount),
     [visibleProviderEntries, providerColumnCount],
+  )
+
+  const proxyCssVars = useMemo(
+    () =>
+      ({
+        '--cvr-proxy-primary': theme.palette.primary.main,
+        '--cvr-proxy-text-primary': theme.palette.text.primary,
+        '--cvr-proxy-text-secondary': theme.palette.text.secondary,
+        '--cvr-proxy-text-disabled': theme.palette.text.disabled,
+        '--cvr-proxy-card-bg': isDark ? '#252734' : '#ffffff',
+        '--cvr-proxy-card-border': alpha(
+          theme.palette.text.primary,
+          isDark ? 0.1 : 0.08,
+        ),
+        '--cvr-proxy-card-open-border': alpha(
+          theme.palette.primary.main,
+          isDark ? 0.35 : 0.25,
+        ),
+        '--cvr-proxy-card-hover-border': alpha(
+          theme.palette.primary.main,
+          isDark ? 0.45 : 0.35,
+        ),
+        '--cvr-proxy-card-shadow': isDark
+          ? '0 2px 10px rgba(0, 0, 0, 0.22)'
+          : '0 1px 3px rgba(15, 23, 42, 0.04)',
+        '--cvr-proxy-pill-bg': isDark
+          ? alpha('#ffffff', 0.07)
+          : alpha(theme.palette.text.primary, 0.055),
+        '--cvr-proxy-pill-hover-bg': alpha(
+          theme.palette.primary.main,
+          isDark ? 0.24 : 0.14,
+        ),
+        '--cvr-proxy-node-bg': isDark
+          ? alpha('#ffffff', 0.045)
+          : alpha(theme.palette.text.primary, 0.035),
+        '--cvr-proxy-node-hover-bg': isDark
+          ? alpha('#ffffff', 0.085)
+          : alpha(theme.palette.text.primary, 0.07),
+        '--cvr-proxy-node-selected-bg': isDark
+          ? alpha(theme.palette.primary.main, 0.24)
+          : alpha(theme.palette.primary.main, 0.12),
+        '--cvr-proxy-node-selected-hover-bg': isDark
+          ? alpha(theme.palette.primary.main, 0.3)
+          : alpha(theme.palette.primary.main, 0.17),
+        '--cvr-proxy-node-border': alpha(
+          theme.palette.text.primary,
+          isDark ? 0.08 : 0.07,
+        ),
+        '--cvr-proxy-node-hover-border': alpha(
+          theme.palette.primary.main,
+          0.35,
+        ),
+        '--cvr-proxy-node-selected-border': alpha(
+          theme.palette.primary.main,
+          isDark ? 0.65 : 0.45,
+        ),
+        '--cvr-proxy-node-selected-text': isDark
+          ? theme.palette.primary.light
+          : theme.palette.primary.dark,
+        '--cvr-proxy-badge-bg': isDark
+          ? alpha('#ffffff', 0.06)
+          : alpha(theme.palette.text.primary, 0.055),
+        '--cvr-proxy-badge-hover-bg': alpha(theme.palette.primary.main, 0.16),
+        '--cvr-proxy-check-bg': alpha(
+          theme.palette.primary.main,
+          isDark ? 0.18 : 0.1,
+        ),
+        '--cvr-proxy-check-hover-bg': alpha(
+          theme.palette.primary.main,
+          isDark ? 0.28 : 0.18,
+        ),
+        '--cvr-proxy-delay-good': theme.palette.success.main,
+        '--cvr-proxy-delay-medium': theme.palette.primary.main,
+        '--cvr-proxy-delay-slow': theme.palette.warning.main,
+        '--cvr-proxy-delay-bad': theme.palette.error.main,
+        '--cvr-proxy-delay-untested': alpha(theme.palette.text.secondary, 0.28),
+        '--cvr-proxy-bar-track': alpha(theme.palette.text.secondary, 0.12),
+        '--cvr-proxy-spinner-track': alpha(theme.palette.primary.main, 0.22),
+      }) as React.CSSProperties,
+    [isDark, theme],
   )
 
   if (
@@ -863,13 +1186,35 @@ function NormalProxyGroups(props: { mode: string }) {
   const tabs: Array<{ value: ProxyViewTab; label: string; count: number }> = [
     {
       value: 'groups',
-      label: t('proxies.page.tabs.policyGroups'),
+      label: t('proxies.page.tabs.proxies'),
       count: allPolicyGroups.length,
     },
     {
       value: 'providers',
-      label: t('proxies.page.tabs.nodeGroups'),
+      label: t('proxies.page.tabs.providers'),
       count: allProviderEntries.length,
+    },
+  ]
+
+  const folderTabs: Array<{
+    value: ProxyGroupFolder
+    label: string
+    count: number
+  }> = [
+    {
+      value: 'all',
+      label: t('proxies.page.tabs.all'),
+      count: partitionedGroups.all.length,
+    },
+    {
+      value: 'policy',
+      label: t('proxies.page.tabs.policyGroups'),
+      count: partitionedGroups.policyGroups.length,
+    },
+    {
+      value: 'node',
+      label: t('proxies.page.tabs.nodeGroups'),
+      count: partitionedGroups.nodeGroups.length,
     },
   ]
 
@@ -877,6 +1222,7 @@ function NormalProxyGroups(props: { mode: string }) {
 
   return (
     <Box
+      style={proxyCssVars}
       sx={{
         position: 'relative',
         height: '100%',
@@ -1152,6 +1498,98 @@ function NormalProxyGroups(props: { mode: string }) {
         </Box>
       </Box>
 
+      {activeTab === 'groups' &&
+        mode === 'rule' &&
+        allPolicyGroups.length > 0 && (
+          <Box
+            role="tablist"
+            aria-label={t('proxies.page.tabs.proxies')}
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.75,
+              px: 2,
+              py: 0.85,
+              bgcolor: toolbarBg,
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              flexShrink: 0,
+              overflowX: 'auto',
+            }}
+          >
+            {folderTabs.map((folder) => {
+              const active = activeFolder === folder.value
+              return (
+                <Box
+                  key={folder.value}
+                  component="button"
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-folder-tab={folder.value}
+                  onClick={() => handleFolderChange(folder.value)}
+                  sx={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 0.65,
+                    px: 1.35,
+                    py: 0.45,
+                    border: '1px solid',
+                    borderColor: active
+                      ? alpha(theme.palette.primary.main, isDark ? 0.55 : 0.35)
+                      : alpha(theme.palette.text.primary, isDark ? 0.1 : 0.08),
+                    borderRadius: '999px',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    fontSize: '12.5px',
+                    fontWeight: active ? 600 : 500,
+                    color: active ? 'primary.main' : 'text.secondary',
+                    bgcolor: active
+                      ? alpha(theme.palette.primary.main, isDark ? 0.18 : 0.1)
+                      : isDark
+                        ? alpha('#ffffff', 0.04)
+                        : '#ffffff',
+                    transition:
+                      'background-color 140ms ease, border-color 140ms ease, color 140ms ease',
+                    flexShrink: 0,
+                    '&:hover': active
+                      ? undefined
+                      : {
+                          color: 'text.primary',
+                          borderColor: alpha(theme.palette.primary.main, 0.3),
+                        },
+                  }}
+                >
+                  <span>{folder.label}</span>
+                  <Box
+                    component="span"
+                    sx={{
+                      px: 0.6,
+                      py: '1px',
+                      borderRadius: '999px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      fontVariantNumeric: 'tabular-nums',
+                      lineHeight: 1.35,
+                      color: active ? 'primary.main' : 'text.secondary',
+                      bgcolor: active
+                        ? alpha(
+                            theme.palette.primary.main,
+                            isDark ? 0.22 : 0.14,
+                          )
+                        : isDark
+                          ? alpha('#ffffff', 0.08)
+                          : alpha(theme.palette.text.primary, 0.07),
+                    }}
+                  >
+                    {folder.count}
+                  </Box>
+                </Box>
+              )
+            })}
+          </Box>
+        )}
+
       <Box
         ref={scrollRef}
         sx={{
@@ -1212,14 +1650,22 @@ function NormalProxyGroups(props: { mode: string }) {
                       key={group.name}
                       proxyView={proxyView}
                       group={group}
+                      groupByName={groupByName}
                       headState={headStates[group.name] ?? DEFAULT_STATE}
                       isOpen={isGroupOpen(group)}
+                      isNearViewport={
+                        !hasIntersectionObserver ||
+                        visibleCardKeys.has(group.name)
+                      }
                       isTesting={Boolean(testingKeys[group.name])}
                       globalSearchQuery={searchQuery}
+                      timeout={timeout}
+                      enableGroupIcon={enableGroupIcon}
+                      defaultLatencyUrl={defaultLatencyUrl}
+                      checkLabel={checkLabel}
+                      registerCardElement={registerCardElement}
                       onHeadState={onHeadState}
-                      onCheckAll={(groupName) => {
-                        void handleCheckGroup(groupName)
-                      }}
+                      onCheckAll={handleCheckGroupStable}
                       onChangeProxy={handleChangeProxy}
                     />
                   ))}
@@ -1280,6 +1726,10 @@ function NormalProxyGroups(props: { mode: string }) {
                         displayName={getProviderDisplayName(entry)}
                         headState={headStates[entry.key] ?? DEFAULT_STATE}
                         isOpen={isProviderOpen(entry)}
+                        isNearViewport={
+                          !hasIntersectionObserver ||
+                          visibleCardKeys.has(entry.key)
+                        }
                         isUpdating={
                           entry.kind === 'provider'
                             ? Boolean(updatingProviders[entry.name])
@@ -1287,17 +1737,17 @@ function NormalProxyGroups(props: { mode: string }) {
                         }
                         isTesting={Boolean(testingKeys[entry.key])}
                         globalSearchQuery={searchQuery}
+                        timeout={timeout}
+                        defaultLatencyUrl={defaultLatencyUrl}
+                        checkLabel={checkLabel}
+                        registerCardElement={registerCardElement}
                         onHeadState={onHeadState}
                         onUpdateProvider={
                           entry.kind === 'provider'
-                            ? (providerName) => {
-                                void handleUpdateProvider(providerName)
-                              }
+                            ? handleUpdateProviderStable
                             : undefined
                         }
-                        onCheckProviderDelay={(target) => {
-                          void handleCheckProvider(target)
-                        }}
+                        onCheckProviderDelay={handleCheckProviderStable}
                       />
                     ))}
                   </Box>

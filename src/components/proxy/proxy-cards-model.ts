@@ -9,10 +9,86 @@ import {
   type ProxyNodeView,
   type ProxyViewV1,
 } from '@/types/proxy-view'
+import { classifyDelay } from '@/utils/delay'
 
 import type { ResolvedMemberOccurrence } from './use-render-list'
 
 export type ProxyViewTab = 'groups' | 'providers'
+export type ProxyGroupFolder = 'all' | 'policy' | 'node'
+
+/**
+ * Collects every group name known to the core (including hidden groups) so
+ * policy-group vs node-group classification matches zashboard's `groupSet`.
+ */
+export function buildGroupNameSet(
+  proxyView: ProxyViewV1 | undefined,
+): Set<string> {
+  const names = new Set<string>()
+  if (!proxyView) return names
+  if (proxyView.global) names.add(proxyView.global.name)
+  for (const group of proxyView.groups) {
+    names.add(group.name)
+  }
+  return names
+}
+
+/**
+ * Matches zashboard `isNodeOnly(group)`:
+ * `g.all.length > 0 && !g.all.some((member) => groupSet.has(member))`.
+ * Groups backed by `use` proxy-providers only contain concrete nodes (not in
+ * `groupNameSet`) and therefore classify as node groups.
+ */
+function isNodeOnlyGroup(
+  group: ProxyGroupView,
+  groupNameSet: ReadonlySet<string>,
+): boolean {
+  if (group.members.length === 0) return false
+  return !group.members.some(
+    (member) => member.kind === 'group' || groupNameSet.has(member.name),
+  )
+}
+
+export function partitionProxyGroups(
+  groups: readonly ProxyGroupView[],
+  groupNameSet: ReadonlySet<string>,
+): {
+  all: readonly ProxyGroupView[]
+  policyGroups: ProxyGroupView[]
+  nodeGroups: ProxyGroupView[]
+} {
+  const policyGroups: ProxyGroupView[] = []
+  const nodeGroups: ProxyGroupView[] = []
+  for (const group of groups) {
+    if (isNodeOnlyGroup(group, groupNameSet)) {
+      nodeGroups.push(group)
+    } else {
+      policyGroups.push(group)
+    }
+  }
+  return {
+    all: groups,
+    policyGroups,
+    nodeGroups,
+  }
+}
+
+export function estimateExpandedBodyHeight(
+  memberCount: number,
+  showType: boolean,
+  approxColumns = 3,
+): number {
+  const toolbarHeight = 46
+  if (memberCount === 0) return toolbarHeight + 92
+  const cols = Math.max(1, approxColumns)
+  const rows = Math.ceil(memberCount / cols)
+  const rowHeight = showType ? 56 : 38
+  const gap = 7
+  const gridHeight = Math.min(
+    380,
+    rows * rowHeight + Math.max(0, rows - 1) * gap + 6,
+  )
+  return toolbarHeight + gridHeight
+}
 
 const PRESET_PROXY_NAMES = new Set([
   'DIRECT',
@@ -148,6 +224,7 @@ export function distributeIntoColumns<T>(
 export function resolveSelectedChain(
   proxyView: ProxyViewV1,
   group: ProxyGroupView,
+  groupByName?: ReadonlyMap<string, ProxyGroupView>,
 ): string[] {
   const chain: string[] = []
   const visited = new Set<string>([group.name])
@@ -158,10 +235,14 @@ export function resolveSelectedChain(
     chain.push(nextName)
     if (visited.has(nextName)) break
     visited.add(nextName)
-    current =
-      proxyView.global && proxyView.global.name === nextName
-        ? proxyView.global
-        : proxyView.groups.find((item) => item.name === nextName)
+    if (groupByName) {
+      current = groupByName.get(nextName)
+    } else {
+      current =
+        proxyView.global && proxyView.global.name === nextName
+          ? proxyView.global
+          : proxyView.groups.find((item) => item.name === nextName)
+    }
   }
 
   return chain
@@ -217,6 +298,21 @@ export function formatProxyType(type: string): string {
   if (lower === 'urltest') return 'URLTest'
   if (lower === 'loadbalance') return 'LB'
   return normalized
+}
+
+export function getDelayColorClass(delay: number, timeout: number): string {
+  switch (classifyDelay(delay, timeout)) {
+    case 'untested':
+    case 'testing':
+      return ''
+    case 'timeout':
+    case 'error':
+      return 'is-delay-bad'
+    case 'measured':
+      if (delay >= 400) return 'is-delay-slow'
+      if (delay >= 250) return 'is-delay-medium'
+      return 'is-delay-good'
+  }
 }
 
 export function memberOccurrenceKey(

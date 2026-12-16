@@ -96,5 +96,24 @@ export function useHeadStateNew() {
     [profile],
   )
 
-  return [groups, setHeadState] as const
+  const setBatchHeadState = useCallback(
+    (groupNames: readonly string[], patch: Partial<HeadState>) => {
+      if (groupNames.length === 0) return
+      setState((previous) => {
+        if (previous.profile !== profile) return previous
+        const nextGroups = { ...previous.groups }
+        for (const groupName of groupNames) {
+          const group = nextGroups[groupName] ?? DEFAULT_STATE
+          nextGroups[groupName] = { ...group, ...patch }
+        }
+        return {
+          profile,
+          groups: nextGroups,
+        }
+      })
+    },
+    [profile],
+  )
+
+  return [groups, setHeadState, setBatchHeadState] as const
 }

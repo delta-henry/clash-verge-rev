@@ -3,9 +3,11 @@ import { describe, expect, test } from 'vitest'
 import type { ProxyViewV1 } from '@/types/proxy-view'
 
 import {
+  buildGroupNameSet,
   buildProviderCardEntries,
   distributeIntoColumns,
   getCardGridColumnCount,
+  partitionProxyGroups,
   resolveSelectedChain,
 } from './proxy-cards-model'
 
@@ -142,5 +144,125 @@ describe('proxy-cards-model', () => {
       'HongKong',
       'HK-01',
     ])
+  })
+
+  test('partitions policy groups and node-only groups using zashboard rules', () => {
+    const view: ProxyViewV1 = {
+      schemaVersion: 1,
+      orderSource: 'runtime',
+      providerState: 'ready',
+      global: {
+        name: 'GLOBAL',
+        type: 'Selector',
+        now: 'Proxy',
+        history: [],
+        members: [{ kind: 'group', name: 'Proxy' }],
+        ...baseCaps,
+      },
+      direct: 'DIRECT',
+      groups: [
+        {
+          name: 'Proxy',
+          type: 'Selector',
+          now: 'HK',
+          history: [],
+          members: [
+            { kind: 'group', name: 'HK' },
+            { kind: 'node', name: 'DIRECT', recordId: 'c:direct' },
+          ],
+          ...baseCaps,
+        },
+        {
+          name: 'HK',
+          type: 'URLTest',
+          now: 'HK-01',
+          history: [],
+          members: [
+            { kind: 'node', name: 'HK-01', recordId: 'p:0:0' },
+            { kind: 'node', name: 'HK-02', recordId: 'p:0:1' },
+          ],
+          ...baseCaps,
+        },
+        {
+          name: 'US',
+          type: 'Selector',
+          now: 'US-01',
+          history: [],
+          members: [
+            { kind: 'node', name: 'US-01', recordId: 'c:1' },
+            { kind: 'node', name: 'DIRECT', recordId: 'c:direct' },
+          ],
+          ...baseCaps,
+        },
+        {
+          name: 'HiddenSubGroup',
+          type: 'URLTest',
+          hidden: true,
+          now: 'HK-01',
+          history: [],
+          members: [{ kind: 'node', name: 'HK-01', recordId: 'p:0:0' }],
+          ...baseCaps,
+        },
+        {
+          name: 'RefsHiddenGroup',
+          type: 'Selector',
+          now: 'HiddenSubGroup',
+          history: [],
+          members: [
+            { kind: 'unresolved', name: 'HiddenSubGroup', reason: 'missing' },
+          ],
+          ...baseCaps,
+        },
+        {
+          name: 'EmptyGroup',
+          type: 'Selector',
+          history: [],
+          members: [],
+          ...baseCaps,
+        },
+      ],
+      records: {
+        'c:direct': makeNode('c:direct', 'DIRECT', {
+          kind: 'core',
+          proxyName: 'DIRECT',
+        }),
+        'c:1': makeNode('c:1', 'US-01', { kind: 'core', proxyName: 'US-01' }),
+        'p:0:0': makeNode('p:0:0', 'HK-01', {
+          kind: 'provider',
+          providerName: 'AirportA',
+          proxyName: 'HK-01',
+        }),
+        'p:0:1': makeNode('p:0:1', 'HK-02', {
+          kind: 'provider',
+          providerName: 'AirportA',
+          proxyName: 'HK-02',
+        }),
+      },
+      standalone: ['c:direct', 'c:1'],
+      providers: [
+        {
+          name: 'AirportA',
+          vehicleType: 'HTTP',
+          proxyRecordIds: ['p:0:0', 'p:0:1'],
+        },
+      ],
+    }
+
+    const groupSet = buildGroupNameSet(view)
+    expect(groupSet.has('GLOBAL')).toBe(true)
+    expect(groupSet.has('HiddenSubGroup')).toBe(true)
+
+    const visibleGroups = view.groups.filter((g) => !g.hidden)
+    const partitioned = partitionProxyGroups(visibleGroups, groupSet)
+
+    // HK (provider-backed nodes) and US (inline + DIRECT) are node-only groups;
+    // Proxy (group ref), RefsHiddenGroup (name in groupSet), and EmptyGroup (0 members) are policy groups.
+    expect(partitioned.nodeGroups.map((g) => g.name)).toEqual(['HK', 'US'])
+    expect(partitioned.policyGroups.map((g) => g.name)).toEqual([
+      'Proxy',
+      'RefsHiddenGroup',
+      'EmptyGroup',
+    ])
+    expect(partitioned.all).toHaveLength(visibleGroups.length)
   })
 })

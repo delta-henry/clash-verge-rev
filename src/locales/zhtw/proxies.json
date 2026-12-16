@@ -13,13 +13,16 @@
       "clearChainConfig": "刪除鏈式設定"
     },
     "tabs": {
-      "policyGroups": "Policy Groups",
-      "nodeGroups": "Node Groups"
+      "proxies": "代理",
+      "providers": "代理提供商",
+      "all": "全部",
+      "policyGroups": "策略組",
+      "nodeGroups": "節點組"
     },
     "provider": {
-      "builtinNodes": "Built-in Nodes",
-      "unavailable": "Proxy providers are currently unavailable",
-      "empty": "No node groups available",
+      "builtinNodes": "內建節點",
+      "unavailable": "目前無法取得代理提供商",
+      "empty": "暫無代理提供商",
       "actions": {
         "updateAll": "全部更新",
         "update": "更新"

@@ -618,25 +618,36 @@ export interface TranslationResources {
         }
         placeholders: {
           delayCheckUrl: string
+          searchGroups: string
+          searchProviders: string
         }
         provider: {
           actions: {
             update: string
             updateAll: string
           }
-          title: string
+          builtinNodes: string
+          empty: string
+          unavailable: string
         }
         rules: {
           select: string
           title: string
+        }
+        tabs: {
+          nodeGroups: string
+          policyGroups: string
         }
         title: {
           chainMode: string
           default: string
         }
         tooltips: {
+          collapseAll: string
           delayCheck: string
+          delayCheckAll: string
           delayCheckUrl: string
+          expandAll: string
           filter: string
           locate: string
           showBasic: string

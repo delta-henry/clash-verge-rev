@@ -11,7 +11,6 @@ import {
   BasePage,
   TooltipIcon,
 } from '@/components/base'
-import { ProviderButton } from '@/components/proxy/provider-button'
 import {
   parseChainConfigItems,
   type ProxyChainItem,
@@ -141,8 +140,6 @@ const ProxyPage = () => {
       }
       header={
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <ProviderButton />
-
           <ButtonGroup size="small">
             {CLASH_MODES.map((mode) => (
               <Button

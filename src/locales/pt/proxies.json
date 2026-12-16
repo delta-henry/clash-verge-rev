@@ -12,8 +12,14 @@
       "connecting": "Conectando...",
       "clearChainConfig": "Excluir configuração da cadeia"
     },
+    "tabs": {
+      "policyGroups": "Policy Groups",
+      "nodeGroups": "Node Groups"
+    },
     "provider": {
-      "title": "Provedor de proxy",
+      "builtinNodes": "Built-in Nodes",
+      "unavailable": "Proxy providers are currently unavailable",
+      "empty": "No node groups available",
       "actions": {
         "updateAll": "Atualizar tudo",
         "update": "Atualizar"
@@ -37,10 +43,15 @@
       "delayCheckUrl": "URL do teste de latência",
       "showBasic": "Proxy básico",
       "showDetail": "Proxy detalhado",
-      "filter": "Filtro"
+      "filter": "Filtro",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "delayCheckAll": "Test all delays"
     },
     "placeholders": {
-      "delayCheckUrl": "URL do teste de latência"
+      "delayCheckUrl": "URL do teste de latência",
+      "searchGroups": "Search groups or nodes...",
+      "searchProviders": "Search node groups or nodes..."
     },
     "empty": {
       "noAvailableGroups": "Nenhum grupo de proxy disponível",

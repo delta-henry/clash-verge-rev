@@ -12,8 +12,14 @@
       "connecting": "Đang kết nối...",
       "clearChainConfig": "Xoá cấu hình chuỗi"
     },
+    "tabs": {
+      "policyGroups": "Policy Groups",
+      "nodeGroups": "Node Groups"
+    },
     "provider": {
-      "title": "Nhà cung cấp proxy",
+      "builtinNodes": "Built-in Nodes",
+      "unavailable": "Proxy providers are currently unavailable",
+      "empty": "No node groups available",
       "actions": {
         "updateAll": "Cập nhật tất cả",
         "update": "Cập nhật"
@@ -37,10 +43,15 @@
       "delayCheckUrl": "URL kiểm tra độ trễ",
       "showBasic": "Proxy cơ bản",
       "showDetail": "Chi tiết proxy",
-      "filter": "Lọc"
+      "filter": "Lọc",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "delayCheckAll": "Test all delays"
     },
     "placeholders": {
-      "delayCheckUrl": "URL kiểm tra độ trễ"
+      "delayCheckUrl": "URL kiểm tra độ trễ",
+      "searchGroups": "Search groups or nodes...",
+      "searchProviders": "Search node groups or nodes..."
     },
     "empty": {
       "noAvailableGroups": "Không có nhóm proxy nào khả dụng",

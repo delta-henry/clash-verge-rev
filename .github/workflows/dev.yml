@@ -125,6 +125,21 @@ jobs:
           rustup target list --installed
           echo "Rust target ${{ matrix.target }} installed."
 
+      - name: Configure unsigned build args
+        id: tauri_config
+        if: github.event.inputs[matrix.input] == 'true'
+        shell: bash
+        env:
+          HAS_TAURI_KEY: ${{ secrets.TAURI_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_TAURI_KEY" = "true" ]; then
+            echo "extra_args=" >> "$GITHUB_OUTPUT"
+          else
+            CONFIG_PATH="${RUNNER_TEMP//\\//}/unsigned-tauri.json"
+            printf '%s\n' '{"bundle":{"createUpdaterArtifacts":false}}' > "$CONFIG_PATH"
+            echo "extra_args=--config $CONFIG_PATH" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Tauri build
         if: github.event.inputs[matrix.input] == 'true'
         uses: tauri-apps/tauri-action@v1
@@ -141,13 +156,13 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tauriScript: pnpm
-          args: --target ${{ matrix.target }} -b ${{ matrix.bundle }}
+          args: --target ${{ matrix.target }} -b ${{ matrix.bundle }} ${{ steps.tauri_config.outputs.extra_args }}
 
       - name: Upload Artifacts (macOS)
         if: matrix.os == 'macos-latest' && github.event.inputs[matrix.input] == 'true'
         uses: actions/upload-artifact@v7
         with:
-          archive: false
+          name: clash-verge-${{ matrix.id }}
           path: target/${{ matrix.target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
@@ -155,7 +170,7 @@ jobs:
         if: matrix.os == 'windows-latest' && github.event.inputs[matrix.input] == 'true'
         uses: actions/upload-artifact@v7
         with:
-          archive: false
+          name: clash-verge-${{ matrix.id }}
           path: target/${{ matrix.target }}/release/bundle/nsis/*.exe
           if-no-files-found: error
 
@@ -163,6 +178,6 @@ jobs:
         if: matrix.os == 'ubuntu-22.04' && github.event.inputs[matrix.input] == 'true'
         uses: actions/upload-artifact@v7
         with:
-          archive: false
+          name: clash-verge-${{ matrix.id }}
           path: target/${{ matrix.target }}/release/bundle/deb/*.deb
           if-no-files-found: error

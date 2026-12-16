@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
-    io::{self, Read as _},
+    io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -119,9 +119,7 @@ impl SubStoreSettings {
             node_path: verge
                 .sub_store_node_path
                 .as_deref()
-                .unwrap_or_default()
-                .trim()
-                .to_owned(),
+                .map_or_default(normalize_node_path_input),
             sync_cron: verge
                 .sub_store_backend_sync_cron
                 .as_deref()
@@ -153,6 +151,8 @@ struct NodeResolution {
 
 struct BackendHandle {
     child: Child,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
     port: u16,
     host: String,
     use_proxy: bool,
@@ -166,6 +166,7 @@ struct FrontendHandle {
     port: u16,
     host: String,
     shutdown: Option<oneshot::Sender<()>>,
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
 }
 
 #[derive(Default)]
@@ -259,16 +260,16 @@ impl SubStoreManager {
             let mut state = self.state.lock().await;
             (state.backend.take(), state.frontend.take())
         };
-        stop_frontend_handle(frontend);
+        stop_frontend_handle_async(frontend).await;
         stop_backend_handle(backend).await;
     }
 
     /// Best-effort synchronous stop used during bounded session-ending cleanup.
     pub fn stop_all_blocking(&self) {
         if let Ok(mut state) = self.state.try_lock() {
-            stop_frontend_handle(state.frontend.take());
+            stop_frontend_handle_blocking(state.frontend.take());
             if let Some(mut backend) = state.backend.take() {
-                terminate_child_sync(&mut backend.child);
+                terminate_backend_sync(&mut backend);
             }
         }
     }
@@ -487,7 +488,7 @@ impl SubStoreManager {
                 let mut state = self.state.lock().await;
                 state.frontend.take()
             };
-            stop_frontend_handle(old);
+            stop_frontend_handle_async(old).await;
             if strict {
                 bail!("Sub-Store frontend assets are not installed");
             }
@@ -506,9 +507,9 @@ impl SubStoreManager {
             let mut state = self.state.lock().await;
             state.frontend.take()
         };
-        stop_frontend_handle(old);
+        stop_frontend_handle_async(old).await;
 
-        let handle = start_frontend_server(&settings.host).await?;
+        let handle = start_frontend_server(&settings.host)?;
         let mut state = self.state.lock().await;
         state.frontend = Some(handle);
         drop(state);
@@ -672,18 +673,54 @@ fn prune_exited_backend(state: &mut SubStoreState) {
     }
 }
 
-fn stop_frontend_handle(frontend: Option<FrontendHandle>) {
-    if let Some(mut handle) = frontend
-        && let Some(tx) = handle.shutdown.take()
-    {
-        let _ = tx.send(());
+fn normalize_node_path_input(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        trimmed[1..trimmed.len() - 1].trim().to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn stop_frontend_handle_blocking(frontend: Option<FrontendHandle>) {
+    if let Some(mut handle) = frontend {
+        if let Some(tx) = handle.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = handle.task.take() {
+            task.abort();
+        }
+    }
+}
+
+async fn stop_frontend_handle_async(frontend: Option<FrontendHandle>) {
+    if let Some(mut handle) = frontend {
+        if let Some(tx) = handle.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = handle.task.take() {
+            let abort_handle = task.inner().abort_handle();
+            if tokio::time::timeout(Duration::from_millis(500), task).await.is_err() {
+                abort_handle.abort();
+            }
+        }
     }
 }
 
 async fn stop_backend_handle(backend: Option<BackendHandle>) {
     if let Some(mut handle) = backend {
-        let _ = tokio::task::spawn_blocking(move || terminate_child_sync(&mut handle.child)).await;
+        let _ = tokio::task::spawn_blocking(move || terminate_backend_sync(&mut handle)).await;
     }
+}
+
+fn terminate_backend_sync(backend: &mut BackendHandle) {
+    #[cfg(windows)]
+    {
+        // Closing the KILL_ON_JOB_CLOSE job handle terminates node.exe and any
+        // grandchildren even if the parent process dies unexpectedly.
+        drop(backend.job.take());
+    }
+    terminate_child_sync(&mut backend.child);
 }
 
 fn terminate_child_sync(child: &mut Child) {
@@ -707,40 +744,132 @@ fn terminate_child_sync(child: &mut Child) {
     let _ = child.wait();
 }
 
-async fn bind_available_listener(host: &str, start_port: u16) -> Result<(tokio::net::TcpListener, u16)> {
+#[cfg(windows)]
+fn create_and_assign_backend_job(child: &Child) -> Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        },
+    };
+
+    // SAFETY: Win32 job object APIs with valid pointers and owned handle lifecycle.
+    unsafe {
+        let raw_job: HANDLE = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw_job.is_null() {
+            return Err(io::Error::last_os_error()).context("CreateJobObjectW failed");
+        }
+        let job = OwnedHandle::from_raw_handle(raw_job);
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+        let set_ok = SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw mut info).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if set_ok == 0 {
+            return Err(io::Error::last_os_error()).context("SetInformationJobObject failed");
+        }
+
+        let assign_ok = AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle());
+        if assign_ok == 0 {
+            return Err(io::Error::last_os_error()).context("AssignProcessToJobObject failed");
+        }
+
+        Ok(job)
+    }
+}
+
+fn bind_std_listener(addr: SocketAddr) -> io::Result<std::net::TcpListener> {
+    use socket2::{Domain, Protocol, SockAddr, Socket, Type};
+
+    let socket = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+    #[cfg(not(windows))]
+    {
+        socket.set_reuse_address(true)?;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket as _;
+        use windows_sys::Win32::Networking::WinSock::{
+            SO_EXCLUSIVEADDRUSE, SOCKET, SOCKET_ERROR, SOL_SOCKET, setsockopt,
+        };
+
+        let enabled = 1i32;
+        let raw_socket = socket.as_raw_socket() as SOCKET;
+        // SAFETY: socket is open and `enabled` lives across the setsockopt call.
+        // SO_EXCLUSIVEADDRUSE ensures binding 0.0.0.0 rejects ports already bound on 127.0.0.1.
+        let res = unsafe {
+            setsockopt(
+                raw_socket,
+                SOL_SOCKET,
+                SO_EXCLUSIVEADDRUSE,
+                (&raw const enabled).cast(),
+                std::mem::size_of::<i32>() as i32,
+            )
+        };
+        if res == SOCKET_ERROR {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    socket.set_nonblocking(true)?;
+    socket.bind(&SockAddr::from(addr))?;
+    socket.listen(128)?;
+    Ok(socket.into())
+}
+
+fn bind_available_listener(host: &str, start_port: u16) -> Result<(tokio::net::TcpListener, u16)> {
     let bind_ip: IpAddr = host.parse().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     for offset in 0..PORT_SCAN_LIMIT {
         let port = start_port.saturating_add(offset);
         if port == 0 {
             break;
         }
-        if let Ok(listener) = tokio::net::TcpListener::bind(SocketAddr::new(bind_ip, port)).await {
+        if let Ok(std_listener) = bind_std_listener(SocketAddr::new(bind_ip, port)) {
+            let listener = tokio::net::TcpListener::from_std(std_listener)?;
             let actual_port = listener.local_addr()?.port();
             return Ok((listener, actual_port));
         }
     }
-    let listener = tokio::net::TcpListener::bind(SocketAddr::new(bind_ip, 0)).await?;
+    let std_listener = bind_std_listener(SocketAddr::new(bind_ip, 0))?;
+    let listener = tokio::net::TcpListener::from_std(std_listener)?;
     let actual_port = listener.local_addr()?.port();
     Ok((listener, actual_port))
 }
 
-async fn find_available_port(host: &str, start_port: u16) -> Result<u16> {
-    let (listener, port) = bind_available_listener(host, start_port).await?;
+fn find_available_port(host: &str, start_port: u16) -> Result<u16> {
+    let bind_ip: IpAddr = host.parse().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    for offset in 0..PORT_SCAN_LIMIT {
+        let port = start_port.saturating_add(offset);
+        if port == 0 {
+            break;
+        }
+        if let Ok(listener) = bind_std_listener(SocketAddr::new(bind_ip, port)) {
+            let actual_port = listener.local_addr()?.port();
+            drop(listener);
+            return Ok(actual_port);
+        }
+    }
+    let listener = bind_std_listener(SocketAddr::new(bind_ip, 0))?;
+    let actual_port = listener.local_addr()?.port();
     drop(listener);
-    Ok(port)
+    Ok(actual_port)
 }
 
-async fn start_frontend_server(host: &str) -> Result<FrontendHandle> {
+fn start_frontend_server(host: &str) -> Result<FrontendHandle> {
     let frontend_dir = dirs::sub_store_frontend_dir()?;
     if !frontend_dir.join("index.html").is_file() {
         bail!("Sub-Store frontend directory is missing index.html");
     }
 
-    let (listener, port) = bind_available_listener(host, DEFAULT_FRONTEND_PORT)
-        .await
-        .context("failed to bind Sub-Store frontend port")?;
+    let (listener, port) =
+        bind_available_listener(host, DEFAULT_FRONTEND_PORT).context("failed to bind Sub-Store frontend port")?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let dir = frontend_dir.clone();
+    let dir = frontend_dir;
 
     let route = warp::get()
         .and(warp::path::tail())
@@ -749,7 +878,7 @@ async fn start_frontend_server(host: &str) -> Result<FrontendHandle> {
             serve_frontend_asset(&dir, tail.as_str(), &query)
         });
 
-    AsyncHandler::spawn(move || async move {
+    let task = AsyncHandler::spawn(move || async move {
         warp::serve(route)
             .incoming(listener)
             .graceful(async {
@@ -765,6 +894,7 @@ async fn start_frontend_server(host: &str) -> Result<FrontendHandle> {
         port,
         host: host.to_owned(),
         shutdown: Some(shutdown_tx),
+        task: Some(task),
     })
 }
 
@@ -898,7 +1028,6 @@ async fn start_backend_process(settings: &SubStoreSettings, node_path: &Path) ->
     fs::create_dir_all(&data_dir)?;
 
     let port = find_available_port(&settings.host, DEFAULT_BACKEND_PORT)
-        .await
         .context("failed to allocate Sub-Store backend port")?;
     let mixed_port = MixedPort::desired().await;
     let app_home = dirs::app_home_dir()?;
@@ -939,6 +1068,19 @@ async fn start_backend_process(settings: &SubStoreSettings, node_path: &Path) ->
         .spawn()
         .with_context(|| format!("failed to start Sub-Store backend with {}", node_path.display()))?;
 
+    #[cfg(windows)]
+    let job = match create_and_assign_backend_job(&child) {
+        Ok(job) => Some(job),
+        Err(err) => {
+            logging!(
+                warn,
+                Type::Core,
+                "Failed to attach Sub-Store backend to Windows Job Object: {err:#}"
+            );
+            None
+        }
+    };
+
     logging!(
         info,
         Type::Core,
@@ -950,6 +1092,8 @@ async fn start_backend_process(settings: &SubStoreSettings, node_path: &Path) ->
 
     Ok(BackendHandle {
         child,
+        #[cfg(windows)]
+        job,
         port,
         host: settings.host.clone(),
         use_proxy: settings.use_proxy,
@@ -1145,9 +1289,9 @@ async fn download_assets_files() -> Result<()> {
                 bail!("downloaded Sub-Store frontend archive does not contain index.html");
             };
 
-            fs::copy(&temp_backend, &backend_path)?;
+            retry_windows_fs_op(|| fs::copy(&temp_backend, &backend_path))?;
             if frontend_dir.exists() {
-                fs::remove_dir_all(&frontend_dir)?;
+                retry_windows_fs_op(|| fs::remove_dir_all(&frontend_dir))?;
             }
             copy_dir_recursive(&extracted_frontend, &frontend_dir)?;
 
@@ -1170,6 +1314,32 @@ async fn download_assets_files() -> Result<()> {
     Ok(())
 }
 
+fn retry_windows_fs_op<T, F>(mut op: F) -> io::Result<T>
+where
+    F: FnMut() -> io::Result<T>,
+{
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+        const MAX_ATTEMPTS: usize = 10;
+        for attempt in 0..MAX_ATTEMPTS {
+            match op() {
+                Ok(val) => return Ok(val),
+                Err(err)
+                    if attempt + 1 < MAX_ATTEMPTS
+                        && (err.kind() == io::ErrorKind::PermissionDenied
+                            || err.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+                            || err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)) =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    op()
+}
+
 fn extract_zip_safely(zip_bytes: &[u8], dest: &Path) -> Result<()> {
     fs::create_dir_all(dest)?;
     let cursor = io::Cursor::new(zip_bytes);
@@ -1188,12 +1358,38 @@ fn extract_zip_safely(zip_bytes: &[u8], dest: &Path) -> Result<()> {
                 fs::create_dir_all(parent)?;
             }
             let mut out_file = File::create(&out_path)?;
-            let mut buf = Vec::new();
-            file.read_to_end(&mut buf)?;
-            io::Write::write_all(&mut out_file, &buf)?;
+            io::copy(&mut file, &mut out_file)?;
         }
     }
     Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn extract_zip_single_entry(zip_bytes: &[u8], expected_rel_path: &Path, dest_file: &Path) -> Result<()> {
+    let cursor = io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor).context("failed to open zip archive")?;
+
+    for idx in 0..archive.len() {
+        let mut file = archive.by_index(idx)?;
+        if file.is_dir() {
+            continue;
+        }
+        let Some(enclosed) = file.enclosed_name() else {
+            continue;
+        };
+        if enclosed == expected_rel_path {
+            if let Some(parent) = dest_file.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut out_file = File::create(dest_file)?;
+            io::copy(&mut file, &mut out_file)?;
+            return Ok(());
+        }
+    }
+    bail!(
+        "zip archive does not contain expected entry {}",
+        expected_rel_path.display()
+    )
 }
 
 fn read_meta() -> SubStoreMeta {
@@ -1247,9 +1443,11 @@ fn detect_node_runtime_sync(custom_path: &str) -> Option<NodeResolution> {
     }
 
     for candidate in system_node_candidates() {
-        if candidate.is_file() {
+        if candidate.is_file()
+            && let Some(version) = probe_node_version(&candidate)
+        {
             return Some(NodeResolution {
-                version: probe_node_version(&candidate),
+                version: Some(version),
                 path: candidate,
                 source: "system",
             });
@@ -1402,22 +1600,7 @@ async fn download_managed_node_runtime() -> Result<()> {
         }
         fs::create_dir_all(&temp_dir)?;
 
-        let result = (|| -> Result<()> {
-            let extract_root = temp_dir.join("extract");
-            fs::create_dir_all(&extract_root)?;
-            extract_node_archive(&archive_bytes, &temp_dir, &extract_root)?;
-
-            let extracted_dir = extract_root.join(&folder_stem);
-            if !extracted_dir.is_dir() {
-                bail!("unexpected Node.js archive layout; missing {folder_stem}");
-            }
-
-            if runtime_dir.exists() {
-                fs::remove_dir_all(&runtime_dir)?;
-            }
-            install_minimal_node_files(&extracted_dir, &runtime_dir)?;
-            Ok(())
-        })();
+        let result = install_node_from_archive(&archive_bytes, &folder_stem, &temp_dir, &runtime_dir);
 
         let _ = fs::remove_dir_all(&temp_dir);
         result
@@ -1438,41 +1621,49 @@ async fn download_managed_node_runtime() -> Result<()> {
     Ok(())
 }
 
-fn extract_node_archive(archive_bytes: &[u8], temp_dir: &Path, extract_root: &Path) -> Result<()> {
+fn install_node_from_archive(
+    archive_bytes: &[u8],
+    folder_stem: &str,
+    temp_dir: &Path,
+    runtime_dir: &Path,
+) -> Result<()> {
     #[cfg(windows)]
     {
-        let _ = temp_dir;
-        extract_zip_safely(archive_bytes, extract_root)
+        // Extract only node.exe directly instead of unpacking ~2,400 npm files,
+        // avoiding Windows 260-char MAX_PATH failures and Defender lock contention.
+        let staged_node = temp_dir.join("node.exe");
+        let expected_entry = Path::new(folder_stem).join("node.exe");
+        extract_zip_single_entry(archive_bytes, &expected_entry, &staged_node)?;
+        fs::create_dir_all(runtime_dir)?;
+        let target_node = runtime_dir.join("node.exe");
+        retry_windows_fs_op(|| fs::copy(&staged_node, &target_node))
+            .context("failed to install node.exe from archive")?;
+        Ok(())
     }
     #[cfg(not(windows))]
     {
+        use std::os::unix::fs::PermissionsExt as _;
+        let extract_root = temp_dir.join("extract");
+        fs::create_dir_all(&extract_root)?;
         let archive_path = temp_dir.join("node.tar.gz");
         fs::write(&archive_path, archive_bytes)?;
         let status = Command::new("tar")
             .arg("-xzf")
             .arg(&archive_path)
             .arg("-C")
-            .arg(extract_root)
+            .arg(&extract_root)
             .status()
             .context("failed to run tar to extract Node.js archive")?;
         if !status.success() {
             bail!("tar failed to extract Node.js archive with status {status}");
         }
-        Ok(())
-    }
-}
-
-fn install_minimal_node_files(extracted_dir: &Path, runtime_dir: &Path) -> Result<()> {
-    #[cfg(windows)]
-    {
-        fs::create_dir_all(runtime_dir)?;
-        fs::copy(extracted_dir.join("node.exe"), runtime_dir.join("node.exe"))
-            .context("failed to copy node.exe from archive")?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
+        let extracted_dir = extract_root.join(folder_stem);
+        if !extracted_dir.is_dir() {
+            bail!("unexpected Node.js archive layout; missing {folder_stem}");
+        }
+        if runtime_dir.exists() {
+            fs::remove_dir_all(runtime_dir)?;
+        }
         let bin_dir = runtime_dir.join("bin");
         fs::create_dir_all(&bin_dir)?;
         let dst = bin_dir.join("node");
@@ -1498,6 +1689,129 @@ mod tests {
         );
         assert_eq!(resolve_safe_static_path(root, "../secret.txt"), None);
         assert_eq!(resolve_safe_static_path(root, "/etc/passwd"), None);
+        #[cfg(windows)]
+        {
+            assert_eq!(resolve_safe_static_path(root, r"assets\..\secret.txt"), None);
+            assert_eq!(resolve_safe_static_path(root, r"C:\Windows\win.ini"), None);
+        }
+    }
+
+    #[test]
+    fn normalizes_quoted_node_paths() {
+        assert_eq!(
+            normalize_node_path_input(r#"  "C:\Program Files\nodejs\node.exe"  "#),
+            r"C:\Program Files\nodejs\node.exe"
+        );
+        assert_eq!(
+            normalize_node_path_input(r"C:\Program Files\nodejs\node.exe"),
+            r"C:\Program Files\nodejs\node.exe"
+        );
+        assert_eq!(normalize_node_path_input("   "), "");
+    }
+
+    fn build_test_zip(entries: &[(&str, &[u8])]) -> Result<Vec<u8>> {
+        let mut cursor = io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, data) in entries {
+                writer.start_file(*name, options)?;
+                io::Write::write_all(&mut writer, data)?;
+            }
+            writer.finish()?;
+        }
+        Ok(cursor.into_inner())
+    }
+
+    #[test]
+    fn extracts_only_requested_entry_from_node_zip() -> Result<()> {
+        let zip_bytes = build_test_zip(&[
+            ("node-v22.15.0-win-x64/node.exe", b"MZ-fake-node-binary"),
+            (
+                "node-v22.15.0-win-x64/node_modules/npm/node_modules/deep/nested/file.js",
+                b"console.log('ignored')",
+            ),
+        ])?;
+        let temp_dir = std::env::temp_dir().join(format!(
+            "cvr-sub-store-node-zip-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let dest = temp_dir.join("node.exe");
+        extract_zip_single_entry(&zip_bytes, &Path::new("node-v22.15.0-win-x64").join("node.exe"), &dest)?;
+        assert_eq!(fs::read(&dest)?, b"MZ-fake-node-binary");
+        assert!(!temp_dir.join("node-v22.15.0-win-x64").exists());
+        assert!(
+            extract_zip_single_entry(
+                &zip_bytes,
+                &Path::new("node-v22.15.0-win-x64").join("missing.exe"),
+                &temp_dir.join("missing.exe")
+            )
+            .is_err()
+        );
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn extracts_frontend_zip_safely_and_rejects_traversal() -> Result<()> {
+        let good_zip = build_test_zip(&[
+            ("dist/index.html", b"<html></html>"),
+            ("dist/assets/main.js", b"console.log(1)"),
+        ])?;
+        let temp_dir = std::env::temp_dir().join(format!(
+            "cvr-sub-store-fe-zip-test-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        extract_zip_safely(&good_zip, &temp_dir)?;
+        assert_eq!(fs::read(temp_dir.join("dist").join("index.html"))?, b"<html></html>");
+        assert_eq!(
+            fs::read(temp_dir.join("dist").join("assets").join("main.js"))?,
+            b"console.log(1)"
+        );
+
+        let bad_zip = build_test_zip(&[("../escape.txt", b"nope")])?;
+        assert!(extract_zip_safely(&bad_zip, &temp_dir).is_err());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_object_terminates_child_on_drop() -> Result<()> {
+        use std::os::windows::process::CommandExt as _;
+
+        let mut cmd = Command::new("ping");
+        cmd.args(["127.0.0.1", "-n", "30"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000);
+        let mut child = cmd.spawn()?;
+        let job = create_and_assign_backend_job(&child)?;
+        assert!(child.try_wait()?.is_none());
+
+        drop(job);
+
+        let mut exited = false;
+        for _ in 0..40 {
+            if child.try_wait()?.is_some() {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !exited {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert!(
+            exited,
+            "child process should terminate when KILL_ON_JOB_CLOSE job handle drops"
+        );
+        Ok(())
     }
 
     #[test]

@@ -637,8 +637,11 @@ export interface TranslationResources {
           title: string
         }
         tabs: {
+          all: string
           nodeGroups: string
           policyGroups: string
+          providers: string
+          proxies: string
         }
         title: {
           chainMode: string

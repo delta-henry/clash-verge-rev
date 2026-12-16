@@ -15,7 +15,6 @@ import { memo, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BaseSearchBox, type SearchState } from '@/components/base'
-import { useVerge } from '@/hooks/use-verge'
 import delayManager from '@/services/delay'
 import { showNotice } from '@/services/notice-service'
 import { isValidUrl } from '@/utils/network'
@@ -27,6 +26,7 @@ interface Props {
   delayGroupName: string
   stateKey: string
   defaultUrl?: string
+  defaultLatencyUrl: string
   headState: HeadState
   showLocate?: boolean
   onLocate?: () => void
@@ -38,6 +38,7 @@ export const ProxyCardToolbar = memo(function ProxyCardToolbar({
   delayGroupName,
   stateKey,
   defaultUrl,
+  defaultLatencyUrl,
   headState,
   showLocate = false,
   onLocate,
@@ -45,7 +46,6 @@ export const ProxyCardToolbar = memo(function ProxyCardToolbar({
   onHeadState,
 }: Props) {
   const { t } = useTranslation()
-  const { verge } = useVerge()
   const inputRef = useRef<HTMLInputElement>(null)
 
   const {
@@ -58,10 +58,6 @@ export const ProxyCardToolbar = memo(function ProxyCardToolbar({
     filterMatchWholeWord,
     filterUseRegularExpression,
   } = headState
-
-  const defaultLatencyUrl =
-    verge?.default_latency_test?.trim() ||
-    'http://cp.cloudflare.com/generate_204'
 
   useEffect(() => {
     delayManager.setUrl(

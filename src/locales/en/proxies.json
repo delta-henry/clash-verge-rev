@@ -13,13 +13,16 @@
       "clearChainConfig": "Delete Chain Config"
     },
     "tabs": {
+      "proxies": "Proxies",
+      "providers": "Proxy Providers",
+      "all": "All",
       "policyGroups": "Policy Groups",
       "nodeGroups": "Node Groups"
     },
     "provider": {
       "builtinNodes": "Built-in Nodes",
       "unavailable": "Proxy providers are currently unavailable",
-      "empty": "No node groups available",
+      "empty": "No proxy providers available",
       "actions": {
         "updateAll": "Update All",
         "update": "Update"
@@ -51,7 +54,7 @@
     "placeholders": {
       "delayCheckUrl": "Delay check URL",
       "searchGroups": "Search groups or nodes...",
-      "searchProviders": "Search node groups or nodes..."
+      "searchProviders": "Search proxy providers or nodes..."
     },
     "empty": {
       "noAvailableGroups": "No proxy groups are available",

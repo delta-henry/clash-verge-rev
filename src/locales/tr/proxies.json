@@ -13,6 +13,9 @@
       "clearChainConfig": "Zincir Yapılandırmasını Sil"
     },
     "tabs": {
+      "proxies": "Proxies",
+      "providers": "Proxy Providers",
+      "all": "All",
       "policyGroups": "Policy Groups",
       "nodeGroups": "Node Groups"
     },

@@ -54,3 +54,21 @@ export const useGroupsDelays = (
 
   return useSyncExternalStore(subscribe, read, read)
 }
+
+/** Subscribes directly to one group's settled delay snapshot without JSON key overhead. */
+export const useGroupDelaySnapshot = (
+  group: string | null,
+): DelaySnapshot | undefined => {
+  const subscribe = useCallback(
+    (onSettle: () => void) =>
+      group ? delayManager.addGroupListener(group, onSettle) : () => {},
+    [group],
+  )
+
+  const read = useCallback(
+    () => (group ? delayManager.groupDelays(group) : undefined),
+    [group],
+  )
+
+  return useSyncExternalStore(subscribe, read, read)
+}

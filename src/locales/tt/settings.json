@@ -273,6 +273,73 @@
           }
         }
       }
+    },
+    "subStore": {
+      "title": "Sub-Store",
+      "fields": {
+        "enable": "Enable Sub-Store",
+        "status": "Service Status",
+        "nodeRuntime": "Node.js Runtime",
+        "useCustomBackend": "Use Custom Backend",
+        "customBackendUrl": "Custom Backend URL",
+        "allowLan": "Allow LAN Access",
+        "useProxy": "Use Clash Proxy",
+        "advanced": "Advanced Settings",
+        "nodePath": "Custom Node.js Path",
+        "syncCron": "Sync Cron",
+        "downloadCron": "Restore Cron",
+        "uploadCron": "Backup Cron"
+      },
+      "placeholders": {
+        "customBackendUrl": "https://sub-store.example.com/your-secret",
+        "nodePath": "Leave empty for auto-detection",
+        "cron": "Cron expression (e.g. 0 */6 * * *)"
+      },
+      "status": {
+        "online": "Online",
+        "offline": "Offline",
+        "stopped": "Stopped",
+        "custom": "Custom",
+        "builtIn": "Built-in",
+        "notInstalled": "Not installed",
+        "nodeMissing": "Node.js not found",
+        "nodeSourceSystem": "System",
+        "nodeSourceManaged": "Managed",
+        "nodeSourceCustom": "Custom"
+      },
+      "actions": {
+        "downloadUpdate": "Download / Update",
+        "downloadNode": "Download Node LTS",
+        "restart": "Restart",
+        "stop": "Stop",
+        "reload": "Reload",
+        "openInBrowser": "Open in Browser",
+        "openSubStore": "Open Sub-Store",
+        "openSettings": "Sub-Store Settings",
+        "importToProfiles": "Import to Profiles",
+        "selectNodePath": "Browse",
+        "enableNow": "Enable Sub-Store"
+      },
+      "messages": {
+        "disabledHint": "Enable Sub-Store to manage, transform, and merge subscriptions directly inside Clash Verge.",
+        "nodeRequiredTitle": "Node.js Runtime Required",
+        "nodeRequiredDesc": "Built-in Sub-Store runs on Node.js. Download the managed Node.js LTS runtime with one click, install Node.js locally, or switch to a custom remote backend.",
+        "starting": "Starting Sub-Store services...",
+        "downloadingAssets": "Downloading Sub-Store backend and frontend...",
+        "assetsUpdated": "Sub-Store updated successfully",
+        "downloadingNode": "Downloading managed Node.js LTS runtime...",
+        "nodeInstalled": "Managed Node.js runtime installed",
+        "restarted": "Sub-Store services restarted",
+        "stopped": "Sub-Store services stopped",
+        "invalidCustomUrl": "Please enter a valid http:// or https:// backend URL",
+        "customUrlRequired": "Configure a custom Sub-Store backend URL in Settings.",
+        "importSuccess": "Imported \"{{name}}\" to Profiles",
+        "noEntries": "No subscriptions, collections, or files found in Sub-Store",
+        "loadingEntries": "Loading Sub-Store entries...",
+        "subsGroup": "Subscriptions",
+        "collectionsGroup": "Collections",
+        "filesGroup": "Files"
+      }
     }
   },
   "modals": {

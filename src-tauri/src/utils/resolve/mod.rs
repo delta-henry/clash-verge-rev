@@ -89,6 +89,7 @@ async fn resolve_setup() {
         init_hotkey(),
         init_auto_lightweight_boot(),
         init_auto_backup(),
+        init_sub_store(),
     );
 
     Handle::refresh_clash();
@@ -151,6 +152,12 @@ async fn init_auto_lightweight_boot() {
 
 async fn init_auto_backup() {
     auto_backup::init().await;
+}
+
+async fn init_sub_store() {
+    crate::core::sub_store::SubStoreManager::global()
+        .init_from_config()
+        .await;
 }
 
 fn init_silent_updater() {

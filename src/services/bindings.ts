@@ -184,6 +184,32 @@ export const commands = {
     }),
   checkMediaUnlockItem: (name: string) =>
     __TAURI_INVOKE<UnlockItem_Serialize>('check_media_unlock_item', { name }),
+  getSubStoreStatus: () =>
+    __TAURI_INVOKE<SubStoreStatus_Serialize>('get_sub_store_status'),
+  ensureSubStoreServices: () =>
+    __TAURI_INVOKE<SubStoreStatus_Serialize>('ensure_sub_store_services'),
+  restartSubStoreServices: () =>
+    __TAURI_INVOKE<SubStoreStatus_Serialize>('restart_sub_store_services'),
+  stopSubStoreServices: () =>
+    __TAURI_INVOKE<SubStoreStatus_Serialize>('stop_sub_store_services'),
+  downloadSubStoreAssets: () =>
+    __TAURI_INVOKE<SubStoreStatus_Serialize>('download_sub_store_assets'),
+  downloadSubStoreNode: () =>
+    __TAURI_INVOKE<SubStoreStatus_Serialize>('download_sub_store_node'),
+  listSubStoreEntries: () =>
+    __TAURI_INVOKE<SubStoreEntries_Serialize>('list_sub_store_entries'),
+  importSubStoreProfile: (
+    kind: string,
+    name: string,
+    displayName: string | null,
+    useProxy: boolean | null,
+  ) =>
+    __TAURI_INVOKE<null>('import_sub_store_profile', {
+      kind,
+      name,
+      displayName,
+      useProxy,
+    }),
 }
 
 /* Types */
@@ -460,6 +486,15 @@ export type IVerge_Deserialize = {
   /**  代理页面自动滚动延迟（毫秒） */
   hover_jump_navigator_delay?: number | null
   enable_external_controller?: boolean | null
+  enable_sub_store?: boolean | null
+  use_custom_sub_store?: boolean | null
+  custom_sub_store_url?: string | null
+  sub_store_host?: string | null
+  sub_store_use_proxy?: boolean | null
+  sub_store_node_path?: string | null
+  sub_store_backend_sync_cron?: string | null
+  sub_store_backend_download_cron?: string | null
+  sub_store_backend_upload_cron?: string | null
   tray_icon?: string | null
   verge_redir_port?: number | null
   verge_redir_enabled?: boolean | null
@@ -551,6 +586,15 @@ export type IVerge_Serialize = {
   /**  代理页面自动滚动延迟（毫秒） */
   hover_jump_navigator_delay: number | null
   enable_external_controller: boolean | null
+  enable_sub_store?: boolean
+  use_custom_sub_store?: boolean
+  custom_sub_store_url?: string
+  sub_store_host?: string
+  sub_store_use_proxy?: boolean
+  sub_store_node_path?: string
+  sub_store_backend_sync_cron?: string
+  sub_store_backend_download_cron?: string
+  sub_store_backend_upload_cron?: string
   tray_icon?: string | null
   verge_redir_port?: number | null
   verge_redir_enabled?: boolean | null
@@ -748,6 +792,7 @@ export type PrfOption_Deserialize = {
   /**  default is `false` */
   danger_accept_invalid_certs?: boolean | null
   allow_auto_update?: boolean | null
+  sub_store?: boolean | null
   merge?: string | null
   script?: string | null
   rules?: string | null
@@ -768,6 +813,7 @@ export type PrfOption_Serialize = {
   /**  default is `false` */
   danger_accept_invalid_certs?: boolean
   allow_auto_update?: boolean
+  sub_store?: boolean
   merge: string | null
   script: string | null
   rules: string | null
@@ -1072,6 +1118,90 @@ export type SidecarFailureSnapshot_Deserialize = {
 export type SidecarFailureSnapshot_Serialize = {
   revision: number
   detail: string | null
+}
+
+export type SubStoreEntries =
+  | SubStoreEntries_Serialize
+  | SubStoreEntries_Deserialize
+
+export type SubStoreEntries_Deserialize = {
+  subs: SubStoreEntry_Deserialize[]
+  collections: SubStoreEntry_Deserialize[]
+  files: SubStoreEntry_Deserialize[]
+}
+
+export type SubStoreEntries_Serialize = {
+  subs: SubStoreEntry_Serialize[]
+  collections: SubStoreEntry_Serialize[]
+  files: SubStoreEntry_Serialize[]
+}
+
+export type SubStoreEntry = SubStoreEntry_Serialize | SubStoreEntry_Deserialize
+
+export type SubStoreEntry_Deserialize = {
+  kind: string
+  name: string
+  display_name: string
+  icon?: string | null
+  tags: string[]
+  download_path: string
+  download_url: string
+}
+
+export type SubStoreEntry_Serialize = {
+  kind: string
+  name: string
+  display_name: string
+  icon: string | null
+  tags: string[]
+  download_path: string
+  download_url: string
+}
+
+export type SubStoreStatus =
+  | SubStoreStatus_Serialize
+  | SubStoreStatus_Deserialize
+
+export type SubStoreStatus_Deserialize = {
+  enabled: boolean
+  use_custom_backend: boolean
+  backend_running: boolean
+  backend_healthy: boolean
+  backend_port?: number | null
+  backend_url?: string | null
+  frontend_running: boolean
+  frontend_port?: number | null
+  frontend_url?: string | null
+  backend_installed: boolean
+  frontend_installed: boolean
+  backend_version?: string | null
+  frontend_version?: string | null
+  node_available: boolean
+  node_path?: string | null
+  node_version?: string | null
+  node_source: string
+  last_error?: string | null
+}
+
+export type SubStoreStatus_Serialize = {
+  enabled: boolean
+  use_custom_backend: boolean
+  backend_running: boolean
+  backend_healthy: boolean
+  backend_port: number | null
+  backend_url: string | null
+  frontend_running: boolean
+  frontend_port: number | null
+  frontend_url: string | null
+  backend_installed: boolean
+  frontend_installed: boolean
+  backend_version: string | null
+  frontend_version: string | null
+  node_available: boolean
+  node_path: string | null
+  node_version: string | null
+  node_source: string
+  last_error: string | null
 }
 
 export type SystemInfo = {

@@ -44,7 +44,9 @@ import {
   type ProfileViewerRef,
 } from '@/components/profile/profile-viewer'
 import { ConfigViewer } from '@/components/setting/mods/config-viewer'
+import { SubStoreImportMenu } from '@/components/sub-store/sub-store-import-menu'
 import { useProfiles } from '@/hooks/use-profiles'
+import { useVerge } from '@/hooks/use-verge'
 import {
   createProfile,
   deleteProfile,
@@ -95,6 +97,7 @@ const ProfilePage = () => {
   )
 
   const { profiles = {}, mutateProfiles, error, isStale } = useProfiles()
+  const { verge } = useVerge()
   const currentProfile = profiles.current
 
   useEffect(() => {
@@ -725,6 +728,13 @@ const ProfilePage = () => {
         >
           {t('profiles.page.actions.import')}
         </Button>
+        {verge?.enable_sub_store && (
+          <SubStoreImportMenu
+            onImported={async () => {
+              await performRobustRefresh(profiles.current)
+            }}
+          />
+        )}
         <Button
           variant="contained"
           size="small"

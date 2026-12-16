@@ -172,6 +172,13 @@ pub(super) async fn apply(config_write: &MutexGuard<'_, ()>, patch: Patch<'_>, e
             for effect in effects.after_commit {
                 match effect {
                     AfterCommit::BackupSettings => auto_backup::publish_settings(&verge.data_arc()),
+                    AfterCommit::SubStore => {
+                        crate::process::AsyncHandler::spawn(|| async {
+                            let _ = crate::core::sub_store::SubStoreManager::global()
+                                .reconcile_from_config()
+                                .await;
+                        });
+                    }
                 }
             }
             announce(Refresh::Verge);

@@ -205,6 +205,25 @@ pub struct IVerge {
     pub hover_jump_navigator_delay: Option<u64>,
 
     pub enable_external_controller: Option<bool>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_sub_store: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_custom_sub_store: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_sub_store_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_store_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_store_use_proxy: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_store_node_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_store_backend_sync_cron: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_store_backend_download_cron: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_store_backend_upload_cron: Option<String>,
 }
 
 #[derive(Default, Debug, Clone, Deserialize, Serialize, specta::Type)]
@@ -390,6 +409,10 @@ impl IVerge {
             enable_dns_settings: Some(false),
             home_cards: None,
             enable_external_controller: Some(false),
+            enable_sub_store: Some(false),
+            use_custom_sub_store: Some(false),
+            sub_store_host: Some("127.0.0.1".into()),
+            sub_store_use_proxy: Some(false),
             ..Self::default()
         }
     }
@@ -485,6 +508,15 @@ impl IVerge {
         patch_opt_field!(self, patch, enable_dns_settings);
         patch_opt_field!(self, patch, home_cards);
         patch_opt_field!(self, patch, enable_external_controller);
+        patch_opt_field!(self, patch, enable_sub_store);
+        patch_opt_field!(self, patch, use_custom_sub_store);
+        patch_opt_field!(self, patch, custom_sub_store_url);
+        patch_opt_field!(self, patch, sub_store_host);
+        patch_opt_field!(self, patch, sub_store_use_proxy);
+        patch_opt_field!(self, patch, sub_store_node_path);
+        patch_opt_field!(self, patch, sub_store_backend_sync_cron);
+        patch_opt_field!(self, patch, sub_store_backend_download_cron);
+        patch_opt_field!(self, patch, sub_store_backend_upload_cron);
     }
 
     pub fn get_log_level(&self) -> LevelFilter {

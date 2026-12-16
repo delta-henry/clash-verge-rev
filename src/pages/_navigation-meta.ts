@@ -8,6 +8,10 @@ export const navigationItems = {
     label: 'layout.components.navigation.tabs.profiles',
     path: '/profile',
   },
+  substore: {
+    label: 'layout.components.navigation.tabs.substore',
+    path: '/substore',
+  },
   connections: {
     label: 'layout.components.navigation.tabs.connections',
     path: '/connections',

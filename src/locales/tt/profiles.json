@@ -4,7 +4,8 @@
       "updateAll": "Барлык профильләрне яңарту",
       "viewRuntimeConfig": "Кулланылган конфигурацияне карау",
       "reactivate": "Профильләрне янәдән активлаштыру",
-      "import": "Импорт"
+      "import": "Импорт",
+      "importFromSubStore": "Import from Sub-Store"
     },
     "batch": {
       "actions": {

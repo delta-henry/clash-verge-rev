@@ -273,6 +273,73 @@
           }
         }
       }
+    },
+    "subStore": {
+      "title": "Sub-Store",
+      "fields": {
+        "enable": "启用 Sub-Store",
+        "status": "服务状态",
+        "nodeRuntime": "Node.js 运行时",
+        "useCustomBackend": "使用自定义后端",
+        "customBackendUrl": "自定义后端地址",
+        "allowLan": "允许局域网访问",
+        "useProxy": "在 Sub-Store 中使用代理",
+        "advanced": "高级配置",
+        "nodePath": "自定义 Node.js 路径",
+        "syncCron": "定时同步 Cron",
+        "downloadCron": "定时恢复 Cron",
+        "uploadCron": "定时备份 Cron"
+      },
+      "placeholders": {
+        "customBackendUrl": "https://sub-store.example.com/your-secret",
+        "nodePath": "留空则自动探测本机或托管 Node",
+        "cron": "Cron 表达式（如 0 */6 * * *）"
+      },
+      "status": {
+        "online": "在线",
+        "offline": "离线",
+        "stopped": "已停止",
+        "custom": "自定义后端",
+        "builtIn": "内置后端",
+        "notInstalled": "未下载",
+        "nodeMissing": "未检测到 Node.js",
+        "nodeSourceSystem": "系统",
+        "nodeSourceManaged": "托管",
+        "nodeSourceCustom": "自定义"
+      },
+      "actions": {
+        "downloadUpdate": "下载 / 更新",
+        "downloadNode": "下载托管 Node LTS",
+        "restart": "重启",
+        "stop": "停止",
+        "reload": "刷新页面",
+        "openInBrowser": "在浏览器中打开",
+        "openSubStore": "打开 Sub-Store",
+        "openSettings": "Sub-Store 设置",
+        "importToProfiles": "导入到订阅列表",
+        "selectNodePath": "选择文件",
+        "enableNow": "立即启用 Sub-Store"
+      },
+      "messages": {
+        "disabledHint": "启用 Sub-Store 后，可在 Clash Verge 内直接管理、转换与组合订阅。",
+        "nodeRequiredTitle": "需要 Node.js 运行时",
+        "nodeRequiredDesc": "内置 Sub-Store 后端需要 Node.js 环境。可一键下载官方托管 Node.js LTS 运行时、安装本机 Node.js，或切换为自定义远程后端。",
+        "starting": "正在启动 Sub-Store 服务...",
+        "downloadingAssets": "正在下载 Sub-Store 前后端资源...",
+        "assetsUpdated": "Sub-Store 更新完成",
+        "downloadingNode": "正在下载托管 Node.js LTS 运行时...",
+        "nodeInstalled": "托管 Node.js 运行时安装完成",
+        "restarted": "Sub-Store 服务已重启",
+        "stopped": "Sub-Store 服务已停止",
+        "invalidCustomUrl": "请输入以 http:// 或 https:// 开头的有效后端地址",
+        "customUrlRequired": "请先在设置中填写自定义 Sub-Store 后端地址。",
+        "importSuccess": "已导入「{{name}}」到订阅列表",
+        "noEntries": "Sub-Store 中暂无可导入的订阅、组合或文件",
+        "loadingEntries": "正在读取 Sub-Store 列表...",
+        "subsGroup": "单条订阅",
+        "collectionsGroup": "组合订阅",
+        "filesGroup": "文件"
+      }
     }
   },
   "modals": {

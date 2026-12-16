@@ -4,7 +4,8 @@
       "updateAll": "Обновить все профили",
       "viewRuntimeConfig": "Просмотреть текущую конфигурацию",
       "reactivate": "Перезапустить профиль",
-      "import": "Импортировать"
+      "import": "Импортировать",
+      "importFromSubStore": "Import from Sub-Store"
     },
     "batch": {
       "actions": {

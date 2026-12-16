@@ -95,6 +95,14 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::get_unlock_items,
             cmd::check_media_unlock,
             cmd::check_media_unlock_item,
+            cmd::get_sub_store_status,
+            cmd::ensure_sub_store_services,
+            cmd::restart_sub_store_services,
+            cmd::stop_sub_store_services,
+            cmd::download_sub_store_assets,
+            cmd::download_sub_store_node,
+            cmd::list_sub_store_entries,
+            cmd::import_sub_store_profile,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
         .dangerously_cast_bigints_to_number()

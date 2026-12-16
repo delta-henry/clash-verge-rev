@@ -1,6 +1,6 @@
 import { DragDropProvider, KeyboardSensor, PointerSensor } from '@dnd-kit/react'
 import { Box, List, Menu, MenuItem, SvgIcon } from '@mui/material'
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import iconDark from '@/assets/image/icon_dark.svg?react'
@@ -45,6 +45,14 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
     [patchVerge],
   )
 
+  const visibleNavItems = useMemo(
+    () =>
+      navItems.filter(
+        (item) => item.path !== '/substore' || Boolean(verge?.enable_sub_store),
+      ),
+    [verge?.enable_sub_store],
+  )
+
   const {
     menuOrder,
     navItemMap,
@@ -53,7 +61,7 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
     resetMenuOrder,
   } = useNavMenuOrder({
     enabled: menuUnlocked,
-    items: navItems,
+    items: visibleNavItems,
     storedOrder: verge?.menu_order,
     onOptimisticUpdate: handleMenuOrderOptimisticUpdate,
     onPersist: handleMenuOrderPersist,

@@ -28,6 +28,9 @@ export type {
   ListenerTransport,
   ListenerProbe,
   UnlockItem,
+  SubStoreStatus,
+  SubStoreEntry,
+  SubStoreEntries,
 } from './bindings'
 
 export async function copyClashEnv() {
@@ -502,4 +505,46 @@ export async function checkMediaUnlock(onComplete: Channel<UnlockItem>) {
 
 export async function checkMediaUnlockItem(name: string) {
   return commands.checkMediaUnlockItem(name)
+}
+
+export async function getSubStoreStatus() {
+  return commands.getSubStoreStatus()
+}
+
+export async function ensureSubStoreServices() {
+  return commands.ensureSubStoreServices()
+}
+
+export async function restartSubStoreServices() {
+  return commands.restartSubStoreServices()
+}
+
+export async function stopSubStoreServices() {
+  return commands.stopSubStoreServices()
+}
+
+export async function downloadSubStoreAssets() {
+  return commands.downloadSubStoreAssets()
+}
+
+export async function downloadSubStoreNode() {
+  return commands.downloadSubStoreNode()
+}
+
+export async function listSubStoreEntries() {
+  return commands.listSubStoreEntries()
+}
+
+export async function importSubStoreProfile(
+  kind: string,
+  name: string,
+  displayName?: string | null,
+  useProxy?: boolean | null,
+) {
+  return commands.importSubStoreProfile(
+    kind,
+    name,
+    displayName ?? null,
+    useProxy ?? null,
+  )
 }

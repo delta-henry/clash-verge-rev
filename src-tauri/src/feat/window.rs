@@ -178,6 +178,7 @@ pub async fn quit() {
 }
 
 pub async fn clean_async() -> CleanupResult {
+    crate::core::sub_store::SubStoreManager::global().stop_all().await;
     let stop_error = Mutex::new(None);
     let mut result = run_interactive_cleanup_transition(
         || async {
@@ -255,6 +256,7 @@ where
 }
 
 async fn clean_session_ending_best_effort() -> CleanupResult {
+    crate::core::sub_store::SubStoreManager::global().stop_all_blocking();
     logging!(
         info,
         Type::System,

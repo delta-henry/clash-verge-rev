@@ -4,7 +4,8 @@
       "updateAll": "تحديث جميع الملفات الشخصية",
       "viewRuntimeConfig": "عرض تكوين وقت التشغيل",
       "reactivate": "إعادة تنشيط الملفات الشخصية",
-      "import": "استيراد"
+      "import": "استيراد",
+      "importFromSubStore": "Import from Sub-Store"
     },
     "batch": {
       "actions": {

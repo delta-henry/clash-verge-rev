@@ -273,6 +273,88 @@
           }
         }
       }
+    },
+    "subStore": {
+      "title": "Sub-Store",
+      "fields": {
+        "enable": "Enable Sub-Store",
+        "status": "Service Status",
+        "nodeRuntime": "Node.js Runtime",
+        "useCustomBackend": "Use Custom Backend",
+        "customBackendUrl": "Custom Backend URL",
+        "allowLan": "Allow LAN Access",
+        "useProxy": "Use Clash Proxy",
+        "backupActions": "Config Sync & Backup",
+        "advanced": "Advanced Settings",
+        "nodePath": "Custom Node.js Path",
+        "syncCron": "Auto Sync Subscriptions/Files",
+        "downloadCron": "Auto Download Config (Restore)",
+        "uploadCron": "Auto Upload Config (Backup)"
+      },
+      "tooltips": {
+        "backupActions": "Manually upload or download Sub-Store configuration (Gist/GitLab configured in Sub-Store) or sync remote artifacts. Works with both built-in and custom backends.",
+        "syncCron": "Schedule automatic subscription/file artifact sync via SUB_STORE_BACKEND_SYNC_CRON (5- or 6-field Cron, e.g. 0 */6 * * *). Leave empty to disable.",
+        "downloadCron": "Schedule automatic configuration download/restore from Gist/GitLab via SUB_STORE_BACKEND_DOWNLOAD_CRON (5- or 6-field Cron, e.g. 0 */6 * * *). Leave empty to disable.",
+        "uploadCron": "Schedule automatic configuration upload/backup to Gist/GitLab via SUB_STORE_BACKEND_UPLOAD_CRON (5- or 6-field Cron, e.g. 0 3 * * *). Leave empty to disable."
+      },
+      "placeholders": {
+        "customBackendUrl": "https://sub-store.example.com/your-secret",
+        "nodePath": "Leave empty for auto-detection",
+        "cron": "Leave empty to disable (e.g. 0 */6 * * *)"
+      },
+      "status": {
+        "online": "Online",
+        "offline": "Offline",
+        "stopped": "Stopped",
+        "custom": "Custom",
+        "builtIn": "Built-in",
+        "notInstalled": "Not installed",
+        "nodeMissing": "Node.js not found",
+        "nodeSourceSystem": "System",
+        "nodeSourceManaged": "Managed",
+        "nodeSourceCustom": "Custom"
+      },
+      "actions": {
+        "downloadUpdate": "Download / Update",
+        "downloadNode": "Download Node LTS",
+        "restart": "Restart",
+        "stop": "Stop",
+        "reload": "Reload",
+        "openInBrowser": "Open in Browser",
+        "openSubStore": "Open Sub-Store",
+        "openSettings": "Sub-Store Settings",
+        "importToProfiles": "Import to Profiles",
+        "selectNodePath": "Browse",
+        "enableNow": "Enable Sub-Store",
+        "uploadNow": "Upload",
+        "downloadNow": "Download",
+        "syncNow": "Sync"
+      },
+      "messages": {
+        "disabledHint": "Enable Sub-Store to manage, transform, and merge subscriptions directly inside Clash Verge.",
+        "nodeRequiredTitle": "Node.js Runtime Required",
+        "nodeRequiredDesc": "Built-in Sub-Store runs on Node.js. Download the managed Node.js LTS runtime with one click, install Node.js locally, or switch to a custom remote backend.",
+        "starting": "Starting Sub-Store services...",
+        "downloadingAssets": "Downloading Sub-Store backend and frontend...",
+        "assetsUpdated": "Sub-Store updated successfully",
+        "downloadingNode": "Downloading managed Node.js LTS runtime...",
+        "nodeInstalled": "Managed Node.js runtime installed",
+        "restarted": "Sub-Store services restarted",
+        "stopped": "Sub-Store services stopped",
+        "invalidCustomUrl": "Please enter a valid http:// or https:// backend URL",
+        "invalidCron": "Invalid Cron expression. Use standard 5-field or 6-field format (e.g. 0 */6 * * *), or leave empty to disable.",
+        "cronSaved": "Schedule saved and Sub-Store backend restarted",
+        "uploadSuccess": "Sub-Store configuration uploaded",
+        "downloadSuccess": "Sub-Store configuration downloaded",
+        "syncSuccess": "Sub-Store artifacts synced",
+        "customUrlRequired": "Configure a custom Sub-Store backend URL in Settings.",
+        "importSuccess": "Imported \"{{name}}\" to Profiles",
+        "noEntries": "No subscriptions, collections, or files found in Sub-Store",
+        "loadingEntries": "Loading Sub-Store entries...",
+        "subsGroup": "Subscriptions",
+        "collectionsGroup": "Collections",
+        "filesGroup": "Files"
+      }
     }
   },
   "modals": {

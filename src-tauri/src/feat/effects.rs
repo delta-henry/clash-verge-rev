@@ -24,6 +24,7 @@ pub(super) type Effects = BTreeSet<Effect>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum AfterCommit {
     BackupSettings,
+    SubStore,
 }
 
 #[derive(Default)]
@@ -142,6 +143,15 @@ verge_registry! {
     enable_hover_jump_navigator => NoEffect;
     hover_jump_navigator_delay => NoEffect;
     enable_external_controller => [RestartCore];
+    enable_sub_store => (AfterCommit SubStore);
+    use_custom_sub_store => (AfterCommit SubStore);
+    custom_sub_store_url => (AfterCommit SubStore);
+    sub_store_host => (AfterCommit SubStore);
+    sub_store_use_proxy => (AfterCommit SubStore);
+    sub_store_node_path => (AfterCommit SubStore);
+    sub_store_backend_sync_cron => (AfterCommit SubStore);
+    sub_store_backend_download_cron => (AfterCommit SubStore);
+    sub_store_backend_upload_cron => (AfterCommit SubStore);
 }
 
 pub(super) fn clash_effects(patch: &serde_yaml_ng::Mapping) -> EffectPlan {

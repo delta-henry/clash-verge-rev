@@ -60,6 +60,12 @@ const clash = {
   path: 'settings.sections.clash.title',
 } satisfies GroupDefaults
 
+const subStore = {
+  section: 'settings.components.subStore.title',
+  path: 'settings.components.subStore.title',
+  aliases: 'substore sub-store subscription',
+} satisfies GroupDefaults
+
 const networkInterface = {
   section: 'settings.sections.clash.title',
   path: 'settings.sections.clash.title',
@@ -604,6 +610,26 @@ const settingsCatalog: readonly SettingEntry[] = [
     'settings.components.verge.advanced.fields.exportDiagnostics':
       'export diagnostics ',
     'settings.components.verge.advanced.fields.vergeVersion': 'verge version ',
+  }),
+  ...group(subStore, {
+    'settings.components.subStore.fields.enable': 'enable sub-store ',
+    'settings.components.subStore.fields.status': 'status online offline ',
+    'settings.components.subStore.fields.backupActions':
+      'backup upload download sync gist 自动上传 自动下载 备份 恢复 同步 ',
+    'settings.components.subStore.fields.useCustomBackend':
+      'custom backend remote ',
+    'settings.components.subStore.fields.customBackendUrl':
+      'custom backend url ',
+    'settings.components.subStore.fields.nodeRuntime': 'node runtime lts ',
+    'settings.components.subStore.fields.allowLan': 'allow lan 0.0.0.0 ',
+    'settings.components.subStore.fields.useProxy': 'proxy ',
+    'settings.components.subStore.fields.syncCron':
+      'sync cron artifact 定时同步 ',
+    'settings.components.subStore.fields.downloadCron':
+      'download restore cron 自动下载 定时恢复 ',
+    'settings.components.subStore.fields.uploadCron':
+      'upload backup cron 自动上传 定时备份 ',
+    'settings.components.subStore.fields.advanced': 'node path 高级配置 ',
   }),
 ]
 

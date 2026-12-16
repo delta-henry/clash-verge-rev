@@ -251,6 +251,7 @@ export interface TranslationResources {
             proxies: string
             rules: string
             settings: string
+            substore: string
             unlock: string
           }
         }
@@ -464,6 +465,7 @@ export interface TranslationResources {
       page: {
         actions: {
           import: string
+          importFromSubStore: string
           reactivate: string
           updateAll: string
           viewRuntimeConfig: string
@@ -742,6 +744,88 @@ export interface TranslationResources {
     }
     settings: {
       components: {
+        subStore: {
+          actions: {
+            downloadNode: string
+            downloadNow: string
+            downloadUpdate: string
+            enableNow: string
+            importToProfiles: string
+            openInBrowser: string
+            openSettings: string
+            openSubStore: string
+            reload: string
+            restart: string
+            selectNodePath: string
+            stop: string
+            syncNow: string
+            uploadNow: string
+          }
+          fields: {
+            advanced: string
+            allowLan: string
+            backupActions: string
+            customBackendUrl: string
+            downloadCron: string
+            enable: string
+            nodePath: string
+            nodeRuntime: string
+            status: string
+            syncCron: string
+            uploadCron: string
+            useCustomBackend: string
+            useProxy: string
+          }
+          messages: {
+            assetsUpdated: string
+            collectionsGroup: string
+            cronSaved: string
+            customUrlRequired: string
+            disabledHint: string
+            downloadingAssets: string
+            downloadingNode: string
+            downloadSuccess: string
+            filesGroup: string
+            importSuccess: string
+            invalidCron: string
+            invalidCustomUrl: string
+            loadingEntries: string
+            nodeInstalled: string
+            nodeRequiredDesc: string
+            nodeRequiredTitle: string
+            noEntries: string
+            restarted: string
+            starting: string
+            stopped: string
+            subsGroup: string
+            syncSuccess: string
+            uploadSuccess: string
+          }
+          placeholders: {
+            cron: string
+            customBackendUrl: string
+            nodePath: string
+          }
+          status: {
+            builtIn: string
+            custom: string
+            nodeMissing: string
+            nodeSourceCustom: string
+            nodeSourceManaged: string
+            nodeSourceSystem: string
+            notInstalled: string
+            offline: string
+            online: string
+            stopped: string
+          }
+          title: string
+          tooltips: {
+            backupActions: string
+            downloadCron: string
+            syncCron: string
+            uploadCron: string
+          }
+        }
         verge: {
           advanced: {
             actions: {

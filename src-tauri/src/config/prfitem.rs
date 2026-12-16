@@ -54,6 +54,7 @@ async fn append_companion_item(item: &mut PrfItem) -> Result<String> {
 async fn prepare_profile_options(source: Option<&PrfOption>) -> Result<PrfOption> {
     let mut options = PrfOption {
         update_interval: source.and_then(|options| options.update_interval),
+        sub_store: source.and_then(|options| options.sub_store),
         merge: source.and_then(|options| options.merge.clone()),
         script: source.and_then(|options| options.script.clone()),
         rules: source.and_then(|options| options.rules.clone()),
@@ -134,7 +135,11 @@ pub(crate) async fn build_remote_profile(
         .cloned()
         .or_else(|| downloaded.suggested_name.take().map(Into::into))
         .unwrap_or_else(|| "Remote File".into());
-    let url = downloaded.url.as_str().into();
+    let url: String = if option.and_then(|o| o.sub_store) == Some(true) {
+        url.trim().into()
+    } else {
+        downloaded.url.as_str().into()
+    };
     let RemoteProfileRefresh {
         extra,
         home,
@@ -177,10 +182,28 @@ pub(crate) async fn download_subscription(
     let accept_invalid_certs = option.is_some_and(|o| o.danger_accept_invalid_certs.unwrap_or(false));
     let user_agent = option.and_then(|o| o.user_agent.clone());
     let timeout = option.and_then(|o| o.timeout_seconds).unwrap_or(20);
-    let url = fix_dirty_url(url)?;
+    let is_sub_store = option.and_then(|o| o.sub_store) == Some(true);
+    let (resolved_url, effective_proxy) = if is_sub_store {
+        let use_proxy = matches!(proxy, ProxyType::Localhost | ProxyType::System)
+            || option.and_then(|o| o.self_proxy) == Some(true)
+            || option.and_then(|o| o.with_proxy) == Some(true);
+        let live_url = crate::core::sub_store::SubStoreManager::global()
+            .resolve_subscription_url(url, use_proxy)
+            .await?;
+        (live_url, ProxyType::None)
+    } else {
+        (url.to_owned(), proxy)
+    };
+    let url = fix_dirty_url(&resolved_url)?;
 
     let resp = match NetworkManager::new()
-        .get(url.as_str(), proxy, Some(timeout), user_agent, accept_invalid_certs)
+        .get(
+            url.as_str(),
+            effective_proxy,
+            Some(timeout),
+            user_agent,
+            accept_invalid_certs,
+        )
         .await
     {
         Ok(r) => r,

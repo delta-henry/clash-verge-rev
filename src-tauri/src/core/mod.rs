@@ -13,6 +13,7 @@ pub(crate) mod owner_identity;
 pub mod proxy_control;
 pub mod runstate;
 pub mod service;
+pub mod sub_store;
 pub mod sysopt;
 pub mod timer;
 pub mod tray;

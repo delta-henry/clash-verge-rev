@@ -4,7 +4,8 @@
       "updateAll": "Cập nhật tất cả cấu hình",
       "viewRuntimeConfig": "Xem cấu hình đang chạy",
       "reactivate": "Kích hoạt lại cấu hình",
-      "import": "Nhập"
+      "import": "Nhập",
+      "importFromSubStore": "Import from Sub-Store"
     },
     "batch": {
       "actions": {

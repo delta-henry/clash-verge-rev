@@ -77,6 +77,8 @@ pub struct PrfOption {
     pub danger_accept_invalid_certs: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_auto_update: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_store: Option<bool>,
     pub merge: Option<String>,
     pub script: Option<String>,
     pub rules: Option<String>,
@@ -94,6 +96,7 @@ impl PrfOption {
                 patch_opt_field!(result, b_ref, self_proxy);
                 patch_opt_field!(result, b_ref, danger_accept_invalid_certs);
                 patch_opt_field!(result, b_ref, allow_auto_update);
+                patch_opt_field!(result, b_ref, sub_store);
                 patch_opt_field!(result, b_ref, update_interval);
                 patch_opt_field!(result, b_ref, merge);
                 patch_opt_field!(result, b_ref, script);

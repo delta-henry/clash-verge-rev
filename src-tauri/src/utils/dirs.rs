@@ -55,6 +55,34 @@ pub fn app_icons_dir() -> Result<PathBuf> {
     Ok(app_home_dir()?.join("icons"))
 }
 
+pub fn sub_store_dir() -> Result<PathBuf> {
+    Ok(app_home_dir()?.join("sub-store"))
+}
+
+pub fn sub_store_data_dir() -> Result<PathBuf> {
+    Ok(sub_store_dir()?.join("data"))
+}
+
+pub fn sub_store_backend_path() -> Result<PathBuf> {
+    Ok(sub_store_dir()?.join("sub-store.bundle.cjs"))
+}
+
+pub fn sub_store_frontend_dir() -> Result<PathBuf> {
+    Ok(sub_store_dir()?.join("frontend"))
+}
+
+pub fn sub_store_runtime_dir() -> Result<PathBuf> {
+    Ok(sub_store_dir()?.join("runtime"))
+}
+
+pub fn sub_store_meta_path() -> Result<PathBuf> {
+    Ok(sub_store_dir()?.join("meta.json"))
+}
+
+pub fn sub_store_log_path() -> Result<PathBuf> {
+    Ok(app_logs_dir()?.join("sub-store.log"))
+}
+
 pub fn find_target_icons(target: &str) -> Result<Option<String>> {
     let icons_dir = app_icons_dir()?;
     let icon_path = fs::read_dir(&icons_dir)?

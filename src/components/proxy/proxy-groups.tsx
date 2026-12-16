@@ -1,4 +1,23 @@
-import { DragDropProvider } from '@dnd-kit/react'
+import BoltRounded from '@mui/icons-material/BoltRounded'
+import CloseRounded from '@mui/icons-material/CloseRounded'
+import InboxRounded from '@mui/icons-material/InboxRounded'
+import RefreshRounded from '@mui/icons-material/RefreshRounded'
+import SearchRounded from '@mui/icons-material/SearchRounded'
+import UnfoldLessRounded from '@mui/icons-material/UnfoldLessRounded'
+import UnfoldMoreRounded from '@mui/icons-material/UnfoldMoreRounded'
+import {
+  Alert,
+  alpha,
+  Box,
+  Button,
+  CircularProgress,
+  IconButton,
+  InputAdornment,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material'
+import { useTheme } from '@mui/material/styles'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useLockFn } from 'ahooks'
 import { throttle } from 'lodash-es'
@@ -12,19 +31,24 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useTranslation } from 'react-i18next'
+import { updateProxyProvider } from 'tauri-plugin-mihomo-api'
 
-import {
-  BaseEmpty,
-  BaseLoading,
-  StickyVirtualList,
-  type StickyVirtualListHandle,
-} from '@/components/base'
+import { BaseEmpty, BaseLoading } from '@/components/base'
 import { useProfiles } from '@/hooks/use-profiles'
 import { useProxySelection } from '@/hooks/use-proxy-selection'
 import { useVerge } from '@/hooks/use-verge'
-import { useProxiesData, useSystemData } from '@/providers/app-data-context'
-import delayManager from '@/services/delay'
 import {
+  useAppRefreshers,
+  useProxiesData,
+  useSystemData,
+} from '@/providers/app-data-context'
+import { syncRuntimeProviders } from '@/services/cmds'
+import delayManager from '@/services/delay'
+import { mutate } from '@/services/mutate'
+import { showNotice } from '@/services/notice-service'
+import {
+  findCurrentGroupMember,
   isInteractableMember,
   resolveMember,
   type ProxyGroupView,
@@ -32,27 +56,33 @@ import {
 } from '@/types/proxy-view'
 import { debugLog } from '@/utils/debug'
 
+import {
+  buildProviderCardEntries,
+  distributeIntoColumns,
+  getCardGridColumnCount,
+  matchesGroupSearch,
+  matchesProviderSearch,
+  type ProviderCardEntry,
+  type ProxyViewTab,
+} from './proxy-cards-model'
 import type { ProxyChainItem } from './proxy-chain-model'
 import { ProxyEmptyState } from './proxy-empty-state'
 import {
   resolveEmptyListReason,
   resolveProxyListState,
 } from './proxy-empty-state-model'
+import { ProxyGroupCard } from './proxy-group-card'
 import {
   DEFAULT_HOVER_DELAY,
   ProxyGroupNavigator,
 } from './proxy-group-navigator'
-import { ProxyRender } from './proxy-render'
-import type { HeadState } from './use-head-state'
+import { ProxyProviderCard } from './proxy-provider-card'
 import {
-  PROXY_GROUP_HEADER_SENSORS,
-  useProxyGroupHeaderLayout,
-} from './use-proxy-group-header-layout'
-import {
-  hasRenderableItems,
-  type IRenderItem,
-  useRenderList,
-} from './use-render-list'
+  DEFAULT_STATE,
+  useHeadStateNew,
+  type HeadState,
+} from './use-head-state'
+import { hasRenderableItems, useRenderList } from './use-render-list'
 
 const ProxyGroupsChain = lazy(() =>
   import('./proxy-groups-chain').then((m) => ({
@@ -61,6 +91,8 @@ const ProxyGroupsChain = lazy(() =>
 )
 
 const SCROLL_POSITIONS_KEY = 'proxy-scroll-positions'
+const ACTIVE_TAB_KEY = 'proxy-active-tab'
+
 type ScrollPositions = Record<string, number>
 let scrollPositionsCache: ScrollPositions | undefined
 
@@ -75,6 +107,16 @@ const readScrollPositions = (): ScrollPositions | undefined => {
     console.error('Error restoring scroll position:', e)
   }
   return scrollPositionsCache
+}
+
+const readInitialTab = (): ProxyViewTab => {
+  try {
+    const saved = localStorage.getItem(ACTIVE_TAB_KEY)
+    if (saved === 'groups' || saved === 'providers') return saved
+  } catch {
+    // Ignore storage read errors in restricted environments.
+  }
+  return 'groups'
 }
 
 function useStableCallback<T extends (...args: any[]) => any>(fn: T): T {
@@ -392,108 +434,319 @@ function ChainProxyGroups(props: {
 
 function NormalProxyGroups(props: { mode: string }) {
   const { mode } = props
-  const stickyListRef = useRef<StickyVirtualListHandle>(null)
-  const {
-    verge,
-    renderList,
-    onProxies,
-    onHeadState,
-    setHeadState,
-    handleCheckAll,
-    getScrollPosition,
-    saveScrollPosition,
-  } = useProxyRenderState(mode, false, null)
-  const emptyList = useEmptyRenderList()
-  const { onDragEnd: onHeaderDragEnd } = useProxyGroupHeaderLayout()
+  const { t } = useTranslation()
+  const theme = useTheme()
+  const isDark = theme.palette.mode === 'dark'
+  const { verge } = useVerge()
   const { proxyView } = useProxiesData()
-  const globalGroupName = proxyView?.global?.name
-  // The revealed group sits below GLOBAL's rows, so a click must bring it into view.
+  const { refreshProxy } = useAppRefreshers()
+  const [headStates, setListHeadState] = useHeadStateNew()
+  const emptyList = useEmptyRenderList()
+
+  const [activeTab, setActiveTab] = useState<ProxyViewTab>(readInitialTab)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [testingKeys, setTestingKeys] = useState<Record<string, boolean>>({})
+  const [isTestingAll, setIsTestingAll] = useState(false)
+  const [updatingProviders, setUpdatingProviders] = useState<
+    Record<string, boolean>
+  >({})
+  const [isUpdatingAllProviders, setIsUpdatingAllProviders] = useState(false)
+  const [containerWidth, setContainerWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024,
+  )
+
+  const scrollRef = useRef<HTMLDivElement>(null)
   const pendingRevealRef = useRef<string | null>(null)
-  const renderFirstRef = useRef(true)
-  // Do not persist intermediate positions produced while restoring virtual scroll.
-  const isRestoringRef = useRef(false)
 
-  useLayoutEffect(() => {
-    if (renderList.length === 0) return
-    if (!renderFirstRef.current) return
-    const node = stickyListRef.current?.getScrollElement()
-    if (!node) return
+  const timeout = verge?.default_latency_timeout || 10000
+  const globalGroupName = proxyView?.global?.name
 
-    const savedPosition = getScrollPosition()
-    if (!savedPosition) {
-      renderFirstRef.current = false
-      return
+  const handleTabChange = useCallback((nextTab: ProxyViewTab) => {
+    setActiveTab(nextTab)
+    try {
+      localStorage.setItem(ACTIVE_TAB_KEY, nextTab)
+    } catch {
+      // Ignore storage write errors in restricted environments.
     }
+  }, [])
 
-    // Retry across frames until virtual-list measurements can reach the saved offset.
-    isRestoringRef.current = true
-    let rafId = 0
-    let attempts = 0
-    const maxAttempts = 30
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return
 
-    const step = () => {
-      const el = stickyListRef.current?.getScrollElement()
-      if (!el) {
-        isRestoringRef.current = false
-        return
+    const observer = new ResizeObserver((entries) => {
+      const next = entries[0]?.contentRect.width ?? element.clientWidth
+      if (next > 0) setContainerWidth(next)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const scrollPositionKey = `${mode}:cards:${activeTab}`
+
+  const saveScrollPosition = useCallback(
+    (scrollTop: number) => {
+      const scrollPositions = readScrollPositions() ?? {}
+      scrollPositions[scrollPositionKey] = scrollTop
+      scrollPositionsCache = scrollPositions
+      try {
+        localStorage.setItem(
+          SCROLL_POSITIONS_KEY,
+          JSON.stringify(scrollPositions),
+        )
+      } catch (e) {
+        console.error('Error saving scroll position:', e)
       }
-
-      el.scrollTop = savedPosition
-      attempts += 1
-
-      const reached = Math.abs(el.scrollTop - savedPosition) <= 1
-      if (reached || attempts >= maxAttempts) {
-        renderFirstRef.current = false
-        isRestoringRef.current = false
-        return
-      }
-
-      rafId = requestAnimationFrame(step)
-    }
-
-    rafId = requestAnimationFrame(step)
-    return () => {
-      cancelAnimationFrame(rafId)
-      isRestoringRef.current = false
-    }
-  }, [renderList.length, getScrollPosition])
+    },
+    [scrollPositionKey],
+  )
 
   const saveScrollPositionThrottled = useMemo(
     () => throttle(saveScrollPosition, 500),
     [saveScrollPosition],
   )
 
-  const handleScroll = useCallback(
-    (event: Event) => {
-      if (isRestoringRef.current) return
-      const target = event.target as HTMLElement | null
-      const nextScrollTop = target?.scrollTop ?? 0
-
-      saveScrollPositionThrottled(nextScrollTop)
-    },
-    [saveScrollPositionThrottled],
-  )
+  useLayoutEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+    const saved = readScrollPositions()?.[scrollPositionKey] ?? 0
+    element.scrollTop = saved
+  }, [scrollPositionKey])
 
   useEffect(() => {
-    const node = stickyListRef.current?.getScrollElement()
-    if (!node) return
+    const element = scrollRef.current
+    if (!element) return
 
-    const listener = handleScroll as EventListener
-    const options: AddEventListenerOptions = { passive: true }
-
-    node.addEventListener('scroll', listener, options)
-
-    return () => {
-      node.removeEventListener('scroll', listener, options)
+    const handleScroll = () => {
+      saveScrollPositionThrottled(element.scrollTop)
     }
-  }, [handleScroll])
+
+    element.addEventListener('scroll', handleScroll, { passive: true })
+    return () => {
+      saveScrollPosition(element.scrollTop)
+      element.removeEventListener('scroll', handleScroll)
+    }
+  }, [saveScrollPosition, saveScrollPositionThrottled])
+
+  const onHeadState = useCallback(
+    (groupName: string, patch: Partial<HeadState>) => {
+      if (patch.open) refreshProxy().catch(console.error)
+      setListHeadState(groupName, patch)
+    },
+    [refreshProxy, setListHeadState],
+  )
+
+  const allPolicyGroups = useMemo(() => {
+    if (!proxyView) return []
+    if (mode === 'rule') {
+      const groups =
+        proxyView.groups.length || !proxyView.global
+          ? proxyView.groups
+          : [proxyView.global]
+      return groups.filter((group) => !group.hidden)
+    }
+    const { global } = proxyView
+    if (!global) return []
+    const current = findCurrentGroupMember(proxyView, global)?.member
+    return current?.kind === 'group' ? [global, current.group] : [global]
+  }, [mode, proxyView])
+
+  const allProviderEntries = useMemo(
+    () => buildProviderCardEntries(proxyView),
+    [proxyView],
+  )
+
+  const visiblePolicyGroups = useMemo(() => {
+    if (!searchQuery.trim()) return allPolicyGroups
+    return allPolicyGroups.filter((group) =>
+      matchesGroupSearch(group, searchQuery),
+    )
+  }, [allPolicyGroups, searchQuery])
+
+  const getProviderDisplayName = useCallback(
+    (entry: ProviderCardEntry) =>
+      entry.kind === 'provider'
+        ? entry.name
+        : t('proxies.page.provider.builtinNodes'),
+    [t],
+  )
+
+  const visibleProviderEntries = useMemo(() => {
+    if (!searchQuery.trim()) return allProviderEntries
+    return allProviderEntries.filter((entry) =>
+      matchesProviderSearch(entry, getProviderDisplayName(entry), searchQuery),
+    )
+  }, [allProviderEntries, getProviderDisplayName, searchQuery])
+
+  const isGroupOpen = useCallback(
+    (group: ProxyGroupView) => {
+      const saved = headStates[group.name]
+      if (saved?.open !== undefined) return saved.open
+      // Keep GLOBAL open by default in Global mode so nodes are immediately accessible.
+      return Boolean(proxyView?.global && group.name === proxyView.global.name)
+    },
+    [headStates, proxyView?.global],
+  )
+
+  const isProviderOpen = useCallback(
+    (entry: ProviderCardEntry) => {
+      const saved = headStates[entry.key]
+      if (saved?.open !== undefined) return saved.open
+      // Auto-expand when there is only a single node collection card.
+      return allProviderEntries.length === 1
+    },
+    [allProviderEntries.length, headStates],
+  )
+
+  const handleCheckGroup = useCallback(
+    async (groupName: string) => {
+      if (!proxyView) return
+      const group =
+        proxyView.groups.find(({ name }) => name === groupName) ??
+        (proxyView.global?.name === groupName ? proxyView.global : undefined)
+      if (!group) return
+
+      const interactable = group.members
+        .map((member) => resolveMember(proxyView, member))
+        .filter(isInteractableMember)
+
+      setTestingKeys((prev) => ({ ...prev, [groupName]: true }))
+      try {
+        await delayManager.checkListDelay(interactable, groupName, timeout)
+      } catch (error) {
+        console.error(`[ProxyGroups] 延迟测试出错，组: ${groupName}`, error)
+      } finally {
+        setTestingKeys((prev) => ({ ...prev, [groupName]: false }))
+        refreshProxy().catch(console.error)
+      }
+    },
+    [proxyView, refreshProxy, timeout],
+  )
+
+  const handleCheckProvider = useCallback(
+    async (entry: ProviderCardEntry) => {
+      const interactable = entry.members
+        .map(({ member }) => member)
+        .filter(isInteractableMember)
+
+      setTestingKeys((prev) => ({ ...prev, [entry.key]: true }))
+      try {
+        await delayManager.checkListDelay(
+          interactable,
+          entry.delayGroup,
+          timeout,
+        )
+      } catch (error) {
+        console.error(
+          `[ProxyGroups] Provider delay test failed: ${entry.key}`,
+          error,
+        )
+      } finally {
+        setTestingKeys((prev) => ({ ...prev, [entry.key]: false }))
+        refreshProxy().catch(console.error)
+      }
+    },
+    [refreshProxy, timeout],
+  )
+
+  const handleCheckAllVisible = useLockFn(async () => {
+    if (isTestingAll) return
+    setIsTestingAll(true)
+    try {
+      if (activeTab === 'groups') {
+        await Promise.all(
+          visiblePolicyGroups.map((group) => handleCheckGroup(group.name)),
+        )
+      } else {
+        await Promise.all(
+          visibleProviderEntries.map((entry) => handleCheckProvider(entry)),
+        )
+      }
+    } finally {
+      setIsTestingAll(false)
+    }
+  })
+
+  const handleUpdateProvider = useLockFn(async (name: string) => {
+    try {
+      setUpdatingProviders((prev) => ({ ...prev, [name]: true }))
+
+      await mutate(() => updateProxyProvider(name), {
+        id: `update-proxy-provider-${name}`,
+        errorNotice: false,
+      })
+
+      await refreshProxy()
+      mutate(() => syncRuntimeProviders(), {
+        id: 'sync-runtime-providers',
+        errorNotice: false,
+      }).catch(console.error)
+
+      showNotice.success(
+        'proxies.feedback.notifications.provider.updateSuccess',
+        { name },
+      )
+    } catch (err) {
+      showNotice.error('proxies.feedback.notifications.provider.updateFailed', {
+        name,
+        message: String(err),
+      })
+    } finally {
+      setUpdatingProviders((prev) => ({ ...prev, [name]: false }))
+    }
+  })
+
+  const realProviders = proxyView?.providers ?? []
+
+  const handleUpdateAllProviders = useLockFn(async () => {
+    if (isUpdatingAllProviders) return
+    const allProviderNames = realProviders.map(({ name }) => name)
+    if (allProviderNames.length === 0) {
+      showNotice.info('proxies.feedback.notifications.provider.none')
+      return
+    }
+
+    setIsUpdatingAllProviders(true)
+    try {
+      const nextUpdating: Record<string, boolean> = {}
+      for (const name of allProviderNames) nextUpdating[name] = true
+      setUpdatingProviders(nextUpdating)
+
+      for (const name of allProviderNames) {
+        try {
+          await mutate(() => updateProxyProvider(name), {
+            id: `update-proxy-provider-${name}`,
+            errorNotice: false,
+          })
+          setUpdatingProviders((prev) => ({ ...prev, [name]: false }))
+        } catch (err) {
+          console.error(`Failed to update provider ${name}:`, err)
+        }
+      }
+
+      await refreshProxy()
+      void mutate(() => syncRuntimeProviders(), {
+        id: 'sync-runtime-providers',
+        errorNotice: false,
+      })
+
+      showNotice.success('proxies.feedback.notifications.provider.allUpdated')
+    } catch (err) {
+      showNotice.error('proxies.feedback.notifications.provider.genericError', {
+        message: String(err),
+      })
+    } finally {
+      setUpdatingProviders({})
+      setIsUpdatingAllProviders(false)
+    }
+  })
 
   const onSelectionError = useCallback(
     (error: unknown) => {
       console.error('代理切换失败', error)
-      onProxies().catch(console.error)
+      refreshProxy().catch(console.error)
     },
-    [onProxies],
+    [refreshProxy],
   )
   const { select } = useProxySelection({ onError: onSelectionError })
 
@@ -505,61 +758,31 @@ function NormalProxyGroups(props: { mode: string }) {
       if (group.name === globalGroupName) {
         pendingRevealRef.current =
           member.kind === 'group' ? member.ref.name : null
-        // The backend selection event refreshes the view.
         if (member.kind === 'group') {
-          setHeadState(member.ref.name, { open: true })
+          setListHeadState(member.ref.name, { open: true })
         }
       }
-      select(group.name, member.ref.name, group.fixed!)
+      select(group.name, member.ref.name, group.fixed)
     },
-    [globalGroupName, select, setHeadState],
+    [globalGroupName, select, setListHeadState],
   )
 
-  const handleLocation = useStableCallback((groupName: string) => {
-    // Flat (type 1) headers such as GLOBAL carry the same live group.
-    const headerIndex = renderList.findIndex(
-      (e) => (e.type === 0 || e.type === 1) && e.group?.name === groupName,
-    )
-    const now = renderList[headerIndex]?.group?.now
-    if (!now) return
-
-    const index = renderList.findIndex(
-      (e) =>
-        e.group?.name === groupName &&
-        ((e.type === 2 && e.member?.member.ref.name === now) ||
-          (e.type === 4 &&
-            e.memberCol?.some(({ member }) => member.ref.name === now))),
-    )
-
-    if (index >= 0) {
-      stickyListRef.current?.scrollToIndex(index, {
-        align: 'center',
-        behavior: 'smooth',
-      })
+  const handleGroupLocationByName = useCallback((groupName: string) => {
+    const container = scrollRef.current
+    if (!container) return
+    const cards = container.querySelectorAll<HTMLElement>('[data-group-card]')
+    for (const card of cards) {
+      if (card.dataset.groupCard === groupName) {
+        card.scrollIntoView({ block: 'start', behavior: 'smooth' })
+        break
+      }
     }
-  })
+  }, [])
 
-  // Stable identity: this feeds the sticky-header render callback; a
-  // [renderList] dep would re-create it on every list rebuild.
-  const handleGroupLocationByName = useStableCallback((groupName: string) => {
-    const index = renderList.findIndex(
-      (item) => item.type === 0 && item.group?.name === groupName,
-    )
-
-    if (index >= 0) {
-      stickyListRef.current?.scrollToIndex(index, {
-        align: 'start',
-        behavior: 'smooth',
-      })
-    }
-  })
-
-  const proxyGroupNames = useMemo(() => {
-    const names = renderList
-      .filter((item) => item.type === 0 && item.group?.name)
-      .map((item) => item.group!.name)
-    return Array.from(new Set(names))
-  }, [renderList])
+  const policyGroupNames = useMemo(
+    () => visiblePolicyGroups.map((group) => group.name),
+    [visiblePolicyGroups],
+  )
 
   useEffect(() => {
     if (mode !== 'global') {
@@ -567,108 +790,533 @@ function NormalProxyGroups(props: { mode: string }) {
       return
     }
     const groupName = pendingRevealRef.current
-    if (!groupName || !proxyGroupNames.includes(groupName)) return
+    if (!groupName || !policyGroupNames.includes(groupName)) return
     pendingRevealRef.current = null
     handleGroupLocationByName(groupName)
-  }, [handleGroupLocationByName, mode, proxyGroupNames])
+  }, [handleGroupLocationByName, mode, policyGroupNames])
 
-  const handleGroupToggle = useCallback(
-    async (group: ProxyGroupView) => {
-      const index = renderList.findIndex(
-        (item) => item.type === 0 && item.group.name === group.name,
-      )
-      if (index < 0) return
+  const anyExpanded = useMemo(() => {
+    if (activeTab === 'groups') {
+      return visiblePolicyGroups.some((group) => isGroupOpen(group))
+    }
+    return visibleProviderEntries.some((entry) => isProviderOpen(entry))
+  }, [
+    activeTab,
+    isGroupOpen,
+    isProviderOpen,
+    visiblePolicyGroups,
+    visibleProviderEntries,
+  ])
 
-      if (!stickyListRef.current?.isItemScrolledPastStart(index, 1)) return
-
-      stickyListRef.current.scrollToIndex(index, {
-        align: 'start',
-        behavior: 'auto',
-      })
-
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve())
-      })
-    },
-    [renderList],
-  )
-
-  const onStickyHeadState = useCallback(
-    async (groupName: string, patch: Partial<HeadState>) => {
-      if (patch.filterText !== undefined) {
-        handleGroupLocationByName(groupName)
-        await stickyListRef.current?.waitForScrollEnd()
+  const handleToggleExpandAll = useCallback(() => {
+    const nextOpen = !anyExpanded
+    if (activeTab === 'groups') {
+      for (const group of visiblePolicyGroups) {
+        setListHeadState(group.name, { open: nextOpen })
       }
-      onHeadState(groupName, patch)
+    } else {
+      for (const entry of visibleProviderEntries) {
+        setListHeadState(entry.key, { open: nextOpen })
+      }
+    }
+    if (nextOpen) {
+      refreshProxy().catch(console.error)
+    }
+  }, [
+    activeTab,
+    anyExpanded,
+    refreshProxy,
+    setListHeadState,
+    visiblePolicyGroups,
+    visibleProviderEntries,
+  ])
+
+  const providerUnavailable = proxyView?.providerState === 'unavailable'
+
+  const groupColumnCount = getCardGridColumnCount(
+    containerWidth,
+    visiblePolicyGroups.length,
+  )
+  const providerColumnCount = getCardGridColumnCount(
+    containerWidth,
+    visibleProviderEntries.length,
+  )
+
+  const groupColumns = useMemo(
+    () => distributeIntoColumns(visiblePolicyGroups, groupColumnCount),
+    [visiblePolicyGroups, groupColumnCount],
+  )
+  const providerColumns = useMemo(
+    () => distributeIntoColumns(visibleProviderEntries, providerColumnCount),
+    [visibleProviderEntries, providerColumnCount],
+  )
+
+  if (
+    !proxyView ||
+    (allPolicyGroups.length === 0 &&
+      allProviderEntries.length === 0 &&
+      !providerUnavailable)
+  ) {
+    return emptyList
+  }
+
+  const tabs: Array<{ value: ProxyViewTab; label: string; count: number }> = [
+    {
+      value: 'groups',
+      label: t('proxies.page.tabs.policyGroups'),
+      count: allPolicyGroups.length,
     },
-    [handleGroupLocationByName, onHeadState],
-  )
+    {
+      value: 'providers',
+      label: t('proxies.page.tabs.nodeGroups'),
+      count: allProviderEntries.length,
+    },
+  ]
 
-  const renderGroupItem = useCallback(
-    (item: IRenderItem, _index: number, stickyed: boolean) => (
-      <ProxyRender
-        item={item}
-        stickyed={stickyed}
-        onLocation={handleLocation}
-        onCheckAll={handleCheckAll}
-        onHeadState={stickyed ? onStickyHeadState : onHeadState}
-        onChangeProxy={handleChangeProxy}
-        onGroupToggle={handleGroupToggle}
-      />
-    ),
-    [
-      handleChangeProxy,
-      handleCheckAll,
-      onHeadState,
-      handleLocation,
-      handleGroupToggle,
-      onStickyHeadState,
-    ],
-  )
-
-  const renderProxyItem = useCallback(
-    (item: IRenderItem) => (
-      <ProxyRender
-        key={item.key}
-        item={item}
-        onLocation={handleLocation}
-        onCheckAll={handleCheckAll}
-        onHeadState={onHeadState}
-        onChangeProxy={handleChangeProxy}
-      />
-    ),
-    [handleChangeProxy, handleCheckAll, onHeadState, handleLocation],
-  )
-
-  if (!hasRenderableItems(renderList)) return emptyList
+  const toolbarBg = isDark ? alpha('#1e1f27', 0.92) : alpha('#f5f5f5', 0.92)
 
   return (
-    <div style={{ position: 'relative', height: '100%' }}>
-      <DragDropProvider
-        sensors={PROXY_GROUP_HEADER_SENSORS}
-        onDragEnd={onHeaderDragEnd}
+    <Box
+      sx={{
+        position: 'relative',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      }}
+    >
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 1.25,
+          px: 2,
+          py: 1.25,
+          bgcolor: toolbarBg,
+          backdropFilter: 'blur(10px)',
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          flexShrink: 0,
+        }}
       >
-        <StickyVirtualList
-          ref={stickyListRef}
-          items={renderList}
-          isGroupItem={(item) => item.type === 0}
-          getItemKey={(item) => item.key}
-          estimateGroupItemHeight={76}
-          estimateItemHeight={64}
-          renderGroupItem={renderGroupItem}
-          renderItem={renderProxyItem}
-        />
-      </DragDropProvider>
+        <Box
+          role="tablist"
+          aria-label={t('proxies.page.title.default')}
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            p: '3px',
+            borderRadius: '10px',
+            bgcolor: isDark
+              ? alpha('#ffffff', 0.06)
+              : alpha(theme.palette.text.primary, 0.06),
+            border: '1px solid',
+            borderColor: alpha(theme.palette.text.primary, isDark ? 0.1 : 0.08),
+          }}
+        >
+          {tabs.map((tab) => {
+            const active = activeTab === tab.value
+            return (
+              <Box
+                key={tab.value}
+                component="button"
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleTabChange(tab.value)}
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                  px: 1.5,
+                  py: 0.6,
+                  border: 'none',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                  fontSize: '13px',
+                  fontWeight: active ? 600 : 500,
+                  color: active ? 'text.primary' : 'text.secondary',
+                  bgcolor: active
+                    ? isDark
+                      ? '#2c2f3f'
+                      : '#ffffff'
+                    : 'transparent',
+                  boxShadow: active
+                    ? isDark
+                      ? '0 1px 4px rgba(0, 0, 0, 0.35)'
+                      : '0 1px 3px rgba(15, 23, 42, 0.1)'
+                    : 'none',
+                  transition:
+                    'background-color 150ms ease, color 150ms ease, box-shadow 150ms ease',
+                  '&:hover': active
+                    ? undefined
+                    : {
+                        color: 'text.primary',
+                      },
+                }}
+              >
+                <span>{tab.label}</span>
+                <Box
+                  component="span"
+                  sx={{
+                    px: 0.65,
+                    py: '1px',
+                    borderRadius: '999px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    lineHeight: 1.4,
+                    color: active ? 'primary.main' : 'text.secondary',
+                    bgcolor: active
+                      ? alpha(theme.palette.primary.main, isDark ? 0.22 : 0.12)
+                      : isDark
+                        ? alpha('#ffffff', 0.08)
+                        : alpha(theme.palette.text.primary, 0.07),
+                  }}
+                >
+                  {tab.count}
+                </Box>
+              </Box>
+            )
+          })}
+        </Box>
 
-      {mode === 'rule' && (
+        <TextField
+          size="small"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder={
+            activeTab === 'groups'
+              ? t('proxies.page.placeholders.searchGroups')
+              : t('proxies.page.placeholders.searchProviders')
+          }
+          slotProps={{
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchRounded
+                    sx={{ fontSize: 17, color: 'text.secondary' }}
+                  />
+                </InputAdornment>
+              ),
+              endAdornment: searchQuery ? (
+                <InputAdornment position="end">
+                  <IconButton
+                    size="small"
+                    edge="end"
+                    onClick={() => setSearchQuery('')}
+                    aria-label={t('shared.actions.close')}
+                  >
+                    <CloseRounded sx={{ fontSize: 15 }} />
+                  </IconButton>
+                </InputAdornment>
+              ) : null,
+            },
+          }}
+          sx={{
+            flex: '1 1 200px',
+            maxWidth: 360,
+            '& .MuiOutlinedInput-root': {
+              borderRadius: '10px',
+              bgcolor: isDark ? '#252734' : '#ffffff',
+              fontSize: '13px',
+              height: 34,
+            },
+          }}
+        />
+
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.75,
+            ml: 'auto',
+          }}
+        >
+          {activeTab === 'providers' && realProviders.length > 0 && (
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={isUpdatingAllProviders}
+              onClick={() => {
+                void handleUpdateAllProviders()
+              }}
+              startIcon={
+                <RefreshRounded
+                  sx={{
+                    fontSize: 16,
+                    animation: isUpdatingAllProviders
+                      ? 'spin 1s linear infinite'
+                      : 'none',
+                    '@keyframes spin': {
+                      '0%': { transform: 'rotate(0deg)' },
+                      '100%': { transform: 'rotate(360deg)' },
+                    },
+                  }}
+                />
+              }
+              sx={{
+                borderRadius: '9px',
+                textTransform: 'none',
+                height: 34,
+                px: 1.25,
+                fontSize: '12.5px',
+              }}
+            >
+              {t('proxies.page.provider.actions.updateAll')}
+            </Button>
+          )}
+
+          <Tooltip
+            title={
+              anyExpanded
+                ? t('proxies.page.tooltips.collapseAll')
+                : t('proxies.page.tooltips.expandAll')
+            }
+            arrow
+          >
+            <IconButton
+              size="small"
+              onClick={handleToggleExpandAll}
+              aria-label={
+                anyExpanded
+                  ? t('proxies.page.tooltips.collapseAll')
+                  : t('proxies.page.tooltips.expandAll')
+              }
+              sx={{
+                width: 34,
+                height: 34,
+                borderRadius: '9px',
+                border: '1px solid',
+                borderColor: alpha(
+                  theme.palette.text.primary,
+                  isDark ? 0.12 : 0.1,
+                ),
+                bgcolor: isDark ? '#252734' : '#ffffff',
+                color: 'text.secondary',
+                '&:hover': {
+                  color: 'primary.main',
+                  borderColor: alpha(theme.palette.primary.main, 0.4),
+                },
+              }}
+            >
+              {anyExpanded ? (
+                <UnfoldLessRounded sx={{ fontSize: 18 }} />
+              ) : (
+                <UnfoldMoreRounded sx={{ fontSize: 18 }} />
+              )}
+            </IconButton>
+          </Tooltip>
+
+          <Tooltip title={t('proxies.page.tooltips.delayCheckAll')} arrow>
+            <span>
+              <IconButton
+                size="small"
+                disabled={
+                  isTestingAll ||
+                  (activeTab === 'groups'
+                    ? visiblePolicyGroups.length === 0
+                    : visibleProviderEntries.length === 0)
+                }
+                onClick={() => {
+                  void handleCheckAllVisible()
+                }}
+                aria-label={t('proxies.page.tooltips.delayCheckAll')}
+                sx={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: '9px',
+                  border: '1px solid',
+                  borderColor: alpha(
+                    theme.palette.text.primary,
+                    isDark ? 0.12 : 0.1,
+                  ),
+                  bgcolor: isDark ? '#252734' : '#ffffff',
+                  color: 'text.secondary',
+                  '&:hover': {
+                    color: 'primary.main',
+                    borderColor: alpha(theme.palette.primary.main, 0.4),
+                  },
+                }}
+              >
+                {isTestingAll ? (
+                  <CircularProgress size={15} thickness={5} />
+                ) : (
+                  <BoltRounded sx={{ fontSize: 18 }} />
+                )}
+              </IconButton>
+            </span>
+          </Tooltip>
+        </Box>
+      </Box>
+
+      <Box
+        ref={scrollRef}
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          px: 2,
+          py: 1.75,
+          pr:
+            activeTab === 'groups' &&
+            mode === 'rule' &&
+            policyGroupNames.length > 0
+              ? 4.5
+              : 2,
+        }}
+      >
+        {activeTab === 'groups' ? (
+          visiblePolicyGroups.length === 0 ? (
+            <Box
+              sx={{
+                py: 8,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'text.secondary',
+                gap: 1,
+              }}
+            >
+              <InboxRounded sx={{ fontSize: 40, opacity: 0.5 }} />
+              <Typography variant="body2">
+                {searchQuery.trim()
+                  ? t('proxies.page.empty.noProxies')
+                  : t('proxies.page.empty.noAvailableGroups')}
+              </Typography>
+            </Box>
+          ) : (
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 1.75,
+              }}
+            >
+              {groupColumns.map((columnGroups) => (
+                <Box
+                  key={columnGroups[0]?.name ?? 'empty-col'}
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.75,
+                  }}
+                >
+                  {columnGroups.map((group) => (
+                    <ProxyGroupCard
+                      key={group.name}
+                      proxyView={proxyView}
+                      group={group}
+                      headState={headStates[group.name] ?? DEFAULT_STATE}
+                      isOpen={isGroupOpen(group)}
+                      isTesting={Boolean(testingKeys[group.name])}
+                      globalSearchQuery={searchQuery}
+                      onHeadState={onHeadState}
+                      onCheckAll={(groupName) => {
+                        void handleCheckGroup(groupName)
+                      }}
+                      onChangeProxy={handleChangeProxy}
+                    />
+                  ))}
+                </Box>
+              ))}
+            </Box>
+          )
+        ) : (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+            {providerUnavailable && (
+              <Alert severity="warning" sx={{ borderRadius: '12px' }}>
+                {t('proxies.page.provider.unavailable')}
+              </Alert>
+            )}
+
+            {visibleProviderEntries.length === 0 ? (
+              <Box
+                sx={{
+                  py: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'text.secondary',
+                  gap: 1,
+                }}
+              >
+                <InboxRounded sx={{ fontSize: 40, opacity: 0.5 }} />
+                <Typography variant="body2">
+                  {searchQuery.trim()
+                    ? t('proxies.page.empty.noProxies')
+                    : t('proxies.page.provider.empty')}
+                </Typography>
+              </Box>
+            ) : (
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 1.75,
+                }}
+              >
+                {providerColumns.map((columnEntries) => (
+                  <Box
+                    key={columnEntries[0]?.key ?? 'empty-provider-col'}
+                    sx={{
+                      flex: 1,
+                      minWidth: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 1.75,
+                    }}
+                  >
+                    {columnEntries.map((entry) => (
+                      <ProxyProviderCard
+                        key={entry.key}
+                        entry={entry}
+                        displayName={getProviderDisplayName(entry)}
+                        headState={headStates[entry.key] ?? DEFAULT_STATE}
+                        isOpen={isProviderOpen(entry)}
+                        isUpdating={
+                          entry.kind === 'provider'
+                            ? Boolean(updatingProviders[entry.name])
+                            : false
+                        }
+                        isTesting={Boolean(testingKeys[entry.key])}
+                        globalSearchQuery={searchQuery}
+                        onHeadState={onHeadState}
+                        onUpdateProvider={
+                          entry.kind === 'provider'
+                            ? (providerName) => {
+                                void handleUpdateProvider(providerName)
+                              }
+                            : undefined
+                        }
+                        onCheckProviderDelay={(target) => {
+                          void handleCheckProvider(target)
+                        }}
+                      />
+                    ))}
+                  </Box>
+                ))}
+              </Box>
+            )}
+          </Box>
+        )}
+      </Box>
+
+      {activeTab === 'groups' && mode === 'rule' && (
         <ProxyGroupNavigator
-          proxyGroupNames={proxyGroupNames}
+          proxyGroupNames={policyGroupNames}
           onGroupLocation={handleGroupLocationByName}
           enableHoverJump={verge?.enable_hover_jump_navigator ?? true}
           hoverDelay={verge?.hover_jump_navigator_delay ?? DEFAULT_HOVER_DELAY}
         />
       )}
-    </div>
+    </Box>
   )
 }
 

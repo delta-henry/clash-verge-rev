@@ -12,8 +12,14 @@
       "connecting": "Connecting...",
       "clearChainConfig": "Delete Chain Config"
     },
+    "tabs": {
+      "policyGroups": "Policy Groups",
+      "nodeGroups": "Node Groups"
+    },
     "provider": {
-      "title": "Penyedia Proksi",
+      "builtinNodes": "Built-in Nodes",
+      "unavailable": "Proxy providers are currently unavailable",
+      "empty": "No node groups available",
       "actions": {
         "updateAll": "Perbarui Semua",
         "update": "Perbarui"
@@ -37,10 +43,15 @@
       "delayCheckUrl": "URL Periksa Keterlambatan",
       "showBasic": "Dasar Proksi",
       "showDetail": "Detail Proksi",
-      "filter": "Filter"
+      "filter": "Filter",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "delayCheckAll": "Test all delays"
     },
     "placeholders": {
-      "delayCheckUrl": "URL Periksa Keterlambatan"
+      "delayCheckUrl": "URL Periksa Keterlambatan",
+      "searchGroups": "Search groups or nodes...",
+      "searchProviders": "Search node groups or nodes..."
     },
     "empty": {
       "noAvailableGroups": "Tidak ada grup proxy yang tersedia",

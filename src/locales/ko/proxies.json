@@ -12,8 +12,14 @@
       "connecting": "연결 중...",
       "clearChainConfig": "체인 구성 삭제"
     },
+    "tabs": {
+      "policyGroups": "Policy Groups",
+      "nodeGroups": "Node Groups"
+    },
     "provider": {
-      "title": "프록시 제공자",
+      "builtinNodes": "Built-in Nodes",
+      "unavailable": "Proxy providers are currently unavailable",
+      "empty": "No node groups available",
       "actions": {
         "updateAll": "모두 업데이트",
         "update": "업데이트"
@@ -37,10 +43,15 @@
       "delayCheckUrl": "지연 확인 URL",
       "showBasic": "프록시 기본",
       "showDetail": "프록시 상세",
-      "filter": "필터"
+      "filter": "필터",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "delayCheckAll": "Test all delays"
     },
     "placeholders": {
-      "delayCheckUrl": "지연 확인 URL"
+      "delayCheckUrl": "지연 확인 URL",
+      "searchGroups": "Search groups or nodes...",
+      "searchProviders": "Search node groups or nodes..."
     },
     "empty": {
       "noAvailableGroups": "사용 가능한 프록시 그룹이 없습니다",

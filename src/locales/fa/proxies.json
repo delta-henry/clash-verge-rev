@@ -12,8 +12,14 @@
       "connecting": "Connecting...",
       "clearChainConfig": "Delete Chain Config"
     },
+    "tabs": {
+      "policyGroups": "Policy Groups",
+      "nodeGroups": "Node Groups"
+    },
     "provider": {
-      "title": "تأمین‌کننده پروکسی",
+      "builtinNodes": "Built-in Nodes",
+      "unavailable": "Proxy providers are currently unavailable",
+      "empty": "No node groups available",
       "actions": {
         "updateAll": "به‌روزرسانی همه",
         "update": "به‌روزرسانی"
@@ -37,10 +43,15 @@
       "delayCheckUrl": "آدرس بررسی تأخیر",
       "showBasic": "پراکسی پایه",
       "showDetail": "جزئیات پراکسی",
-      "filter": "فیلتر"
+      "filter": "فیلتر",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "delayCheckAll": "Test all delays"
     },
     "placeholders": {
-      "delayCheckUrl": "آدرس بررسی تأخیر"
+      "delayCheckUrl": "آدرس بررسی تأخیر",
+      "searchGroups": "Search groups or nodes...",
+      "searchProviders": "Search node groups or nodes..."
     },
     "empty": {
       "noAvailableGroups": "هیچ گروه پروکسی در دسترس نیست",

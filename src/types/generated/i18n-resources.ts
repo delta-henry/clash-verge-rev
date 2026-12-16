@@ -736,6 +736,7 @@ export interface TranslationResources {
         subStore: {
           actions: {
             downloadNode: string
+            downloadNow: string
             downloadUpdate: string
             enableNow: string
             importToProfiles: string
@@ -746,10 +747,13 @@ export interface TranslationResources {
             restart: string
             selectNodePath: string
             stop: string
+            syncNow: string
+            uploadNow: string
           }
           fields: {
             advanced: string
             allowLan: string
+            backupActions: string
             customBackendUrl: string
             downloadCron: string
             enable: string
@@ -764,12 +768,15 @@ export interface TranslationResources {
           messages: {
             assetsUpdated: string
             collectionsGroup: string
+            cronSaved: string
             customUrlRequired: string
             disabledHint: string
             downloadingAssets: string
             downloadingNode: string
+            downloadSuccess: string
             filesGroup: string
             importSuccess: string
+            invalidCron: string
             invalidCustomUrl: string
             loadingEntries: string
             nodeInstalled: string
@@ -780,6 +787,8 @@ export interface TranslationResources {
             starting: string
             stopped: string
             subsGroup: string
+            syncSuccess: string
+            uploadSuccess: string
           }
           placeholders: {
             cron: string
@@ -799,6 +808,12 @@ export interface TranslationResources {
             stopped: string
           }
           title: string
+          tooltips: {
+            backupActions: string
+            downloadCron: string
+            syncCron: string
+            uploadCron: string
+          }
         }
         verge: {
           advanced: {

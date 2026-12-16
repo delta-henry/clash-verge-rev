@@ -102,6 +102,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::download_sub_store_assets,
             cmd::download_sub_store_node,
             cmd::list_sub_store_entries,
+            cmd::trigger_sub_store_backup,
             cmd::import_sub_store_profile,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)

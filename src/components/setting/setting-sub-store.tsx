@@ -1,8 +1,11 @@
 import {
   CloudDownloadRounded,
+  CloudUploadRounded,
   DownloadForOfflineRounded,
+  DownloadRounded,
   RestartAltRounded,
   StopCircleOutlined,
+  SyncRounded,
 } from '@mui/icons-material'
 import {
   Box,
@@ -22,7 +25,12 @@ import { useLockFn } from 'ahooks'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BaseDialog, Switch, switchChangeValue } from '@/components/base'
+import {
+  BaseDialog,
+  Switch,
+  TooltipIcon,
+  switchChangeValue,
+} from '@/components/base'
 import { useVerge } from '@/hooks/use-verge'
 import {
   downloadSubStoreAssets,
@@ -31,10 +39,12 @@ import {
   getSubStoreStatus,
   restartSubStoreServices,
   stopSubStoreServices,
+  triggerSubStoreBackup,
   type SubStoreStatus,
 } from '@/services/cmds'
 import { mutate } from '@/services/mutate'
 import { showNotice } from '@/services/notice-service'
+import { isValidSubStoreCron } from '@/utils/cron'
 import { isValidUrl } from '@/utils/network'
 
 import { GuardState } from './mods/guard-state'
@@ -43,6 +53,22 @@ import { SettingItem, SettingList } from './mods/setting-comp'
 interface Props {
   onError?: (err: Error) => void
 }
+
+type CronFieldKey =
+  | 'sub_store_backend_sync_cron'
+  | 'sub_store_backend_download_cron'
+  | 'sub_store_backend_upload_cron'
+
+type BusyAction =
+  | 'assets'
+  | 'node'
+  | 'restart'
+  | 'stop'
+  | 'upload'
+  | 'download'
+  | 'sync'
+  | CronFieldKey
+  | null
 
 const SettingSubStore = ({ onError }: Props) => {
   const { t } = useTranslation()
@@ -53,18 +79,24 @@ const SettingSubStore = ({ onError }: Props) => {
   const allowLan = verge?.sub_store_host === '0.0.0.0'
   const useProxy = Boolean(verge?.sub_store_use_proxy)
   const savedCustomUrl = verge?.custom_sub_store_url ?? ''
+  const savedSyncCron = verge?.sub_store_backend_sync_cron ?? ''
+  const savedDownloadCron = verge?.sub_store_backend_download_cron ?? ''
+  const savedUploadCron = verge?.sub_store_backend_upload_cron ?? ''
 
   const [status, setStatus] = useState<SubStoreStatus | null>(null)
   const [customUrlDraft, setCustomUrlDraft] = useState<string | null>(null)
+  const [syncCronDraft, setSyncCronDraft] = useState<string | null>(null)
+  const [downloadCronDraft, setDownloadCronDraft] = useState<string | null>(
+    null,
+  )
+  const [uploadCronDraft, setUploadCronDraft] = useState<string | null>(null)
   const customUrlInput = customUrlDraft ?? savedCustomUrl
-  const [busyAction, setBusyAction] = useState<
-    'assets' | 'node' | 'restart' | 'stop' | null
-  >(null)
+  const syncCronInput = syncCronDraft ?? savedSyncCron
+  const downloadCronInput = downloadCronDraft ?? savedDownloadCron
+  const uploadCronInput = uploadCronDraft ?? savedUploadCron
+  const [busyAction, setBusyAction] = useState<BusyAction>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [nodePathInput, setNodePathInput] = useState('')
-  const [syncCronInput, setSyncCronInput] = useState('')
-  const [downloadCronInput, setDownloadCronInput] = useState('')
-  const [uploadCronInput, setUploadCronInput] = useState('')
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -77,7 +109,17 @@ const SettingSubStore = ({ onError }: Props) => {
 
   useEffect(() => {
     void refreshStatus()
-  }, [refreshStatus, enabled, useCustom, savedCustomUrl, allowLan, useProxy])
+  }, [
+    refreshStatus,
+    enabled,
+    useCustom,
+    savedCustomUrl,
+    allowLan,
+    useProxy,
+    savedSyncCron,
+    savedDownloadCron,
+    savedUploadCron,
+  ])
 
   useEffect(() => {
     if (!enabled || status?.backend_healthy || busyAction !== null) return
@@ -115,6 +157,62 @@ const SettingSubStore = ({ onError }: Props) => {
       }
     }
   })
+
+  const handleSaveCron = useLockFn(
+    async (key: CronFieldKey, rawValue: string, clearDraft: () => void) => {
+      const trimmed = rawValue.trim()
+      if (!isValidSubStoreCron(trimmed)) {
+        showNotice.error('settings.components.subStore.messages.invalidCron')
+        return
+      }
+      setBusyAction(key)
+      try {
+        await patchVerge({ [key]: trimmed })
+        clearDraft()
+        try {
+          const next = await ensureSubStoreServices()
+          setStatus(next)
+        } catch {
+          await refreshStatus()
+        }
+        showNotice.success(
+          'settings.components.subStore.messages.cronSaved',
+          2000,
+        )
+      } catch (error) {
+        if (onError && error instanceof Error) {
+          onError(error)
+        } else {
+          showNotice.error(error)
+        }
+      } finally {
+        setBusyAction(null)
+      }
+    },
+  )
+
+  const handleBackupAction = useLockFn(
+    async (action: 'upload' | 'download' | 'sync') => {
+      setBusyAction(action)
+      try {
+        await mutate(() => triggerSubStoreBackup(action), {
+          id: `sub-store-backup-${action}`,
+          errorNotice: false,
+        })
+        const successKey =
+          action === 'upload'
+            ? 'settings.components.subStore.messages.uploadSuccess'
+            : action === 'download'
+              ? 'settings.components.subStore.messages.downloadSuccess'
+              : 'settings.components.subStore.messages.syncSuccess'
+        showNotice.success(successKey, 2000)
+      } catch (error) {
+        showNotice.error(error)
+      } finally {
+        setBusyAction(null)
+      }
+    },
+  )
 
   const handleDownloadAssets = useLockFn(async () => {
     setBusyAction('assets')
@@ -184,9 +282,6 @@ const SettingSubStore = ({ onError }: Props) => {
 
   const openAdvancedDialog = () => {
     setNodePathInput(verge?.sub_store_node_path ?? '')
-    setSyncCronInput(verge?.sub_store_backend_sync_cron ?? '')
-    setDownloadCronInput(verge?.sub_store_backend_download_cron ?? '')
-    setUploadCronInput(verge?.sub_store_backend_upload_cron ?? '')
     setAdvancedOpen(true)
   }
 
@@ -204,9 +299,6 @@ const SettingSubStore = ({ onError }: Props) => {
     try {
       await patchVerge({
         sub_store_node_path: nodePathInput.trim(),
-        sub_store_backend_sync_cron: syncCronInput.trim(),
-        sub_store_backend_download_cron: downloadCronInput.trim(),
-        sub_store_backend_upload_cron: uploadCronInput.trim(),
       })
       setAdvancedOpen(false)
       await refreshStatus()
@@ -267,6 +359,68 @@ const SettingSubStore = ({ onError }: Props) => {
   ]
     .filter(Boolean)
     .join(' · ')
+
+  const renderCronRow = ({
+    target,
+    label,
+    tooltip,
+    value,
+    savedValue,
+    fieldKey,
+    onChange,
+    clearDraft,
+  }: {
+    target: string
+    label: string
+    tooltip: string
+    value: string
+    savedValue: string
+    fieldKey: CronFieldKey
+    onChange: (next: string) => void
+    clearDraft: () => void
+  }) => {
+    const trimmed = value.trim()
+    const isDirty = trimmed !== savedValue
+    const isInvalid = trimmed.length > 0 && !isValidSubStoreCron(trimmed)
+    return (
+      <SettingItem
+        data-setting-target={target}
+        label={label}
+        extra={<TooltipIcon title={tooltip} sx={{ opacity: '0.7' }} />}
+      >
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ width: '54%', minWidth: 190, alignItems: 'center' }}
+        >
+          <TextField
+            size="small"
+            fullWidth
+            error={isInvalid}
+            value={value}
+            placeholder={t('settings.components.subStore.placeholders.cron')}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && isDirty) {
+                void handleSaveCron(fieldKey, value, clearDraft)
+              }
+            }}
+          />
+          {isDirty && (
+            <Button
+              size="small"
+              variant="contained"
+              loading={busyAction === fieldKey}
+              disabled={busyAction !== null && busyAction !== fieldKey}
+              onClick={() => void handleSaveCron(fieldKey, value, clearDraft)}
+            >
+              {t('shared.actions.save')}
+            </Button>
+          )}
+        </Stack>
+      </SettingItem>
+    )
+  }
 
   return (
     <SettingList title={t('settings.components.subStore.title')}>
@@ -353,6 +507,63 @@ const SettingSubStore = ({ onError }: Props) => {
                   </span>
                 </Tooltip>
               )}
+            </Stack>
+          </SettingItem>
+
+          <SettingItem
+            data-setting-target="settings.components.subStore.fields.backupActions"
+            label={t('settings.components.subStore.fields.backupActions')}
+            extra={
+              <TooltipIcon
+                title={t('settings.components.subStore.tooltips.backupActions')}
+                sx={{ opacity: '0.7' }}
+              />
+            }
+          >
+            <Stack
+              direction="row"
+              spacing={0.75}
+              sx={{ alignItems: 'center', flexWrap: 'wrap' }}
+            >
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<CloudUploadRounded fontSize="small" />}
+                loading={busyAction === 'upload'}
+                disabled={
+                  !status?.backend_healthy ||
+                  (busyAction !== null && busyAction !== 'upload')
+                }
+                onClick={() => void handleBackupAction('upload')}
+              >
+                {t('settings.components.subStore.actions.uploadNow')}
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<DownloadRounded fontSize="small" />}
+                loading={busyAction === 'download'}
+                disabled={
+                  !status?.backend_healthy ||
+                  (busyAction !== null && busyAction !== 'download')
+                }
+                onClick={() => void handleBackupAction('download')}
+              >
+                {t('settings.components.subStore.actions.downloadNow')}
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<SyncRounded fontSize="small" />}
+                loading={busyAction === 'sync'}
+                disabled={
+                  !status?.backend_healthy ||
+                  (busyAction !== null && busyAction !== 'sync')
+                }
+                onClick={() => void handleBackupAction('sync')}
+              >
+                {t('settings.components.subStore.actions.syncNow')}
+              </Button>
             </Stack>
           </SettingItem>
 
@@ -489,6 +700,41 @@ const SettingSubStore = ({ onError }: Props) => {
                 </GuardState>
               </SettingItem>
 
+              {renderCronRow({
+                target: 'settings.components.subStore.fields.syncCron',
+                label: t('settings.components.subStore.fields.syncCron'),
+                tooltip: t('settings.components.subStore.tooltips.syncCron'),
+                value: syncCronInput,
+                savedValue: savedSyncCron,
+                fieldKey: 'sub_store_backend_sync_cron',
+                onChange: setSyncCronDraft,
+                clearDraft: () => setSyncCronDraft(null),
+              })}
+
+              {renderCronRow({
+                target: 'settings.components.subStore.fields.downloadCron',
+                label: t('settings.components.subStore.fields.downloadCron'),
+                tooltip: t(
+                  'settings.components.subStore.tooltips.downloadCron',
+                ),
+                value: downloadCronInput,
+                savedValue: savedDownloadCron,
+                fieldKey: 'sub_store_backend_download_cron',
+                onChange: setDownloadCronDraft,
+                clearDraft: () => setDownloadCronDraft(null),
+              })}
+
+              {renderCronRow({
+                target: 'settings.components.subStore.fields.uploadCron',
+                label: t('settings.components.subStore.fields.uploadCron'),
+                tooltip: t('settings.components.subStore.tooltips.uploadCron'),
+                value: uploadCronInput,
+                savedValue: savedUploadCron,
+                fieldKey: 'sub_store_backend_upload_cron',
+                onChange: setUploadCronDraft,
+                clearDraft: () => setUploadCronDraft(null),
+              })}
+
               <SettingItem
                 data-setting-target="settings.components.subStore.fields.advanced"
                 label={t('settings.components.subStore.fields.advanced')}
@@ -534,51 +780,6 @@ const SettingSubStore = ({ onError }: Props) => {
                 {t('settings.components.subStore.actions.selectNodePath')}
               </Button>
             </Stack>
-          </ListItem>
-
-          <ListItem
-            sx={{ px: 0, flexDirection: 'column', alignItems: 'stretch' }}
-          >
-            <ListItemText
-              primary={t('settings.components.subStore.fields.syncCron')}
-            />
-            <TextField
-              size="small"
-              fullWidth
-              value={syncCronInput}
-              placeholder={t('settings.components.subStore.placeholders.cron')}
-              onChange={(e) => setSyncCronInput(e.target.value)}
-            />
-          </ListItem>
-
-          <ListItem
-            sx={{ px: 0, flexDirection: 'column', alignItems: 'stretch' }}
-          >
-            <ListItemText
-              primary={t('settings.components.subStore.fields.downloadCron')}
-            />
-            <TextField
-              size="small"
-              fullWidth
-              value={downloadCronInput}
-              placeholder={t('settings.components.subStore.placeholders.cron')}
-              onChange={(e) => setDownloadCronInput(e.target.value)}
-            />
-          </ListItem>
-
-          <ListItem
-            sx={{ px: 0, flexDirection: 'column', alignItems: 'stretch' }}
-          >
-            <ListItemText
-              primary={t('settings.components.subStore.fields.uploadCron')}
-            />
-            <TextField
-              size="small"
-              fullWidth
-              value={uploadCronInput}
-              placeholder={t('settings.components.subStore.placeholders.cron')}
-              onChange={(e) => setUploadCronInput(e.target.value)}
-            />
           </ListItem>
 
           {status?.node_path && (

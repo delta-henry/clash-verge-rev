@@ -284,16 +284,23 @@
         "customBackendUrl": "Custom Backend URL",
         "allowLan": "Allow LAN Access",
         "useProxy": "Use Clash Proxy",
+        "backupActions": "Config Sync & Backup",
         "advanced": "Advanced Settings",
         "nodePath": "Custom Node.js Path",
-        "syncCron": "Sync Cron",
-        "downloadCron": "Restore Cron",
-        "uploadCron": "Backup Cron"
+        "syncCron": "Auto Sync Subscriptions/Files",
+        "downloadCron": "Auto Download Config (Restore)",
+        "uploadCron": "Auto Upload Config (Backup)"
+      },
+      "tooltips": {
+        "backupActions": "Manually upload or download Sub-Store configuration (Gist/GitLab configured in Sub-Store) or sync remote artifacts. Works with both built-in and custom backends.",
+        "syncCron": "Schedule automatic subscription/file artifact sync via SUB_STORE_BACKEND_SYNC_CRON (5- or 6-field Cron, e.g. 0 */6 * * *). Leave empty to disable.",
+        "downloadCron": "Schedule automatic configuration download/restore from Gist/GitLab via SUB_STORE_BACKEND_DOWNLOAD_CRON (5- or 6-field Cron, e.g. 0 */6 * * *). Leave empty to disable.",
+        "uploadCron": "Schedule automatic configuration upload/backup to Gist/GitLab via SUB_STORE_BACKEND_UPLOAD_CRON (5- or 6-field Cron, e.g. 0 3 * * *). Leave empty to disable."
       },
       "placeholders": {
         "customBackendUrl": "https://sub-store.example.com/your-secret",
         "nodePath": "Leave empty for auto-detection",
-        "cron": "Cron expression (e.g. 0 */6 * * *)"
+        "cron": "Leave empty to disable (e.g. 0 */6 * * *)"
       },
       "status": {
         "online": "Online",
@@ -318,7 +325,10 @@
         "openSettings": "Sub-Store Settings",
         "importToProfiles": "Import to Profiles",
         "selectNodePath": "Browse",
-        "enableNow": "Enable Sub-Store"
+        "enableNow": "Enable Sub-Store",
+        "uploadNow": "Upload",
+        "downloadNow": "Download",
+        "syncNow": "Sync"
       },
       "messages": {
         "disabledHint": "Enable Sub-Store to manage, transform, and merge subscriptions directly inside Clash Verge.",
@@ -332,6 +342,11 @@
         "restarted": "Sub-Store services restarted",
         "stopped": "Sub-Store services stopped",
         "invalidCustomUrl": "Please enter a valid http:// or https:// backend URL",
+        "invalidCron": "Invalid Cron expression. Use standard 5-field or 6-field format (e.g. 0 */6 * * *), or leave empty to disable.",
+        "cronSaved": "Schedule saved and Sub-Store backend restarted",
+        "uploadSuccess": "Sub-Store configuration uploaded",
+        "downloadSuccess": "Sub-Store configuration downloaded",
+        "syncSuccess": "Sub-Store artifacts synced",
         "customUrlRequired": "Configure a custom Sub-Store backend URL in Settings.",
         "importSuccess": "Imported \"{{name}}\" to Profiles",
         "noEntries": "No subscriptions, collections, or files found in Sub-Store",

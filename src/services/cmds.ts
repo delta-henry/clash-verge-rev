@@ -535,6 +535,12 @@ export async function listSubStoreEntries() {
   return commands.listSubStoreEntries()
 }
 
+export async function triggerSubStoreBackup(
+  action: 'upload' | 'download' | 'sync',
+) {
+  return commands.triggerSubStoreBackup(action)
+}
+
 export async function importSubStoreProfile(
   kind: string,
   name: string,

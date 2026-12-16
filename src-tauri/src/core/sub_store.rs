@@ -176,6 +176,9 @@ struct SubStoreState {
 }
 
 pub struct SubStoreManager {
+    // Serializes lifecycle mutations (reconcile/start/stop/download) so concurrent
+    // config patches and explicit ensure calls cannot race and spawn duplicate processes.
+    op_lock: Mutex<()>,
     state: Mutex<SubStoreState>,
 }
 
@@ -184,11 +187,13 @@ static INSTANCE: OnceLock<SubStoreManager> = OnceLock::new();
 impl SubStoreManager {
     pub fn global() -> &'static Self {
         INSTANCE.get_or_init(|| Self {
+            op_lock: Mutex::new(()),
             state: Mutex::new(SubStoreState::default()),
         })
     }
 
     pub async fn init_from_config(&self) {
+        let _op_guard = self.op_lock.lock().await;
         let settings = current_settings().await;
         if !settings.enabled {
             return;
@@ -197,9 +202,11 @@ impl SubStoreManager {
         if let Err(err) = self.reconcile_inner(&settings, false).await {
             logging!(warn, Type::Setup, "Sub-Store startup skipped or degraded: {err:#}");
         }
+        drop(_op_guard);
     }
 
     pub async fn reconcile_from_config(&self) -> Result<SubStoreStatus> {
+        let _op_guard = self.op_lock.lock().await;
         let settings = current_settings().await;
         let _ = seed_prebundled_assets();
         if let Err(err) = self.reconcile_inner(&settings, false).await {
@@ -208,12 +215,15 @@ impl SubStoreManager {
             drop(state);
             logging!(warn, Type::Core, "Sub-Store reconcile warning: {err:#}");
         }
+        drop(_op_guard);
         self.status().await
     }
 
     pub async fn ensure_services(&self) -> Result<SubStoreStatus> {
+        let _op_guard = self.op_lock.lock().await;
         let settings = current_settings().await;
         if !settings.enabled {
+            drop(_op_guard);
             return self.status().await;
         }
         let _ = seed_prebundled_assets();
@@ -222,20 +232,29 @@ impl SubStoreManager {
             download_assets_files().await?;
         }
         self.reconcile_inner(&settings, true).await?;
+        drop(_op_guard);
         self.status().await
     }
 
     pub async fn restart(&self) -> Result<SubStoreStatus> {
-        self.stop_all().await;
+        let _op_guard = self.op_lock.lock().await;
+        self.stop_all_locked().await;
         let settings = current_settings().await;
         if settings.enabled {
             let _ = seed_prebundled_assets();
             self.reconcile_inner(&settings, true).await?;
         }
+        drop(_op_guard);
         self.status().await
     }
 
     pub async fn stop_all(&self) {
+        let _op_guard = self.op_lock.lock().await;
+        self.stop_all_locked().await;
+        drop(_op_guard);
+    }
+
+    async fn stop_all_locked(&self) {
         let (backend, frontend) = {
             let mut state = self.state.lock().await;
             (state.backend.take(), state.frontend.take())
@@ -255,16 +274,19 @@ impl SubStoreManager {
     }
 
     pub async fn download_assets(&self) -> Result<SubStoreStatus> {
-        self.stop_all().await;
+        let _op_guard = self.op_lock.lock().await;
+        self.stop_all_locked().await;
         download_assets_files().await?;
         let settings = current_settings().await;
         if settings.enabled {
             let _ = self.reconcile_inner(&settings, false).await;
         }
+        drop(_op_guard);
         self.status().await
     }
 
     pub async fn download_managed_node(&self) -> Result<SubStoreStatus> {
+        let _op_guard = self.op_lock.lock().await;
         let backend_was_running = {
             let mut state = self.state.lock().await;
             state.backend.take()
@@ -275,6 +297,7 @@ impl SubStoreManager {
         if settings.enabled && !settings.use_custom_backend {
             let _ = self.reconcile_inner(&settings, false).await;
         }
+        drop(_op_guard);
         self.status().await
     }
 
@@ -339,6 +362,31 @@ impl SubStoreManager {
             collections,
             files,
         })
+    }
+
+    pub async fn trigger_backup_action(&self, action: &str) -> Result<()> {
+        let endpoint = match action {
+            "upload" => "/api/utils/backup?action=upload",
+            "download" => "/api/utils/backup?action=download",
+            "sync" => "/api/sync/artifacts",
+            other => bail!("unsupported Sub-Store backup action: {other}"),
+        };
+        let base_url = self.active_backend_base_url(true).await?;
+        let base = normalize_base_url(&base_url);
+        let url = format!("{base}{endpoint}");
+        let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(60));
+        if is_loopback_url(&base) {
+            builder = builder.no_proxy();
+        }
+        let client = builder.build()?;
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .with_context(|| format!("failed to call Sub-Store {action} endpoint"))?;
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        parse_sub_store_action_response(status, &body, action)
     }
 
     /// Resolves a built-in Sub-Store relative path (`/download/...` or `/api/file/...`) or URL
@@ -417,7 +465,7 @@ impl SubStoreManager {
 
     async fn reconcile_inner(&self, settings: &SubStoreSettings, strict: bool) -> Result<()> {
         if !settings.enabled {
-            self.stop_all().await;
+            self.stop_all_locked().await;
             let mut state = self.state.lock().await;
             state.last_error = None;
             drop(state);
@@ -870,15 +918,9 @@ async fn start_backend_process(settings: &SubStoreSettings, node_path: &Path) ->
         .env("SUB_STORE_MMDB_COUNTRY_PATH", app_home.join("Country.mmdb"))
         .env("SUB_STORE_MMDB_ASN_PATH", app_home.join("ASN.mmdb"));
 
-    if !settings.sync_cron.is_empty() {
-        cmd.env("SUB_STORE_BACKEND_SYNC_CRON", &settings.sync_cron);
-    }
-    if !settings.download_cron.is_empty() {
-        cmd.env("SUB_STORE_BACKEND_DOWNLOAD_CRON", &settings.download_cron);
-    }
-    if !settings.upload_cron.is_empty() {
-        cmd.env("SUB_STORE_BACKEND_UPLOAD_CRON", &settings.upload_cron);
-    }
+    apply_validated_cron_env(&mut cmd, "SUB_STORE_BACKEND_SYNC_CRON", &settings.sync_cron);
+    apply_validated_cron_env(&mut cmd, "SUB_STORE_BACKEND_DOWNLOAD_CRON", &settings.download_cron);
+    apply_validated_cron_env(&mut cmd, "SUB_STORE_BACKEND_UPLOAD_CRON", &settings.upload_cron);
     if settings.use_proxy && mixed_port != 0 {
         let proxy_url = format!("http://127.0.0.1:{mixed_port}");
         cmd.env("HTTP_PROXY", &proxy_url)
@@ -1485,4 +1527,196 @@ mod tests {
         assert!(rendered.contains("matches:true"));
         assert!(rendered.contains("<title>Sub-Store</title>"));
     }
+
+    #[test]
+    fn validates_five_and_six_field_cron_expressions() {
+        assert!(validate_cron_expression("").is_ok());
+        assert!(validate_cron_expression("0 */6 * * *").is_ok());
+        assert!(validate_cron_expression("30 3 * * 1-5").is_ok());
+        assert!(validate_cron_expression("0 0 */12 * * *").is_ok());
+        assert!(validate_cron_expression("0 15 10 * JAN-DEC MON,WED,FRI").is_ok());
+
+        assert!(validate_cron_expression("* * *").is_err());
+        assert!(validate_cron_expression("60 * * * *").is_err());
+        assert!(validate_cron_expression("0 24 * * *").is_err());
+        assert!(validate_cron_expression("*/0 * * * *").is_err());
+        assert!(validate_cron_expression("5-2 * * * *").is_err());
+        assert!(validate_cron_expression("bad cron expr here now").is_err());
+    }
+
+    #[test]
+    fn parses_sub_store_backup_action_responses() {
+        assert!(parse_sub_store_action_response(reqwest::StatusCode::OK, r#"{"status":"success"}"#, "upload").is_ok());
+        let err = parse_sub_store_action_response(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"{"status":"failed","error":{"code":"GIST_TOKEN_NOT_FOUND","message":"GitHub Token is required for backup!"}}"#,
+            "upload",
+        )
+        .err()
+        .map_or_default(|e| e.to_string());
+        assert!(err.contains("GitHub Token is required for backup!"));
+    }
+}
+
+fn apply_validated_cron_env(cmd: &mut Command, env_key: &str, expr: &str) {
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    match validate_cron_expression(trimmed) {
+        Ok(()) => {
+            cmd.env(env_key, trimmed);
+        }
+        Err(err) => {
+            logging!(
+                warn,
+                Type::Core,
+                "Ignoring invalid {env_key} expression '{trimmed}': {err:#}"
+            );
+        }
+    }
+}
+
+pub fn validate_cron_expression(expr: &str) -> Result<()> {
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let fields: Vec<&str> = trimmed.split_whitespace().collect();
+    let specs: &[(u32, u32, CronFieldKind)] = match fields.len() {
+        5 => &[
+            (0, 59, CronFieldKind::Plain),
+            (0, 23, CronFieldKind::Plain),
+            (1, 31, CronFieldKind::Plain),
+            (1, 12, CronFieldKind::Month),
+            (0, 7, CronFieldKind::DayOfWeek),
+        ],
+        6 => &[
+            (0, 59, CronFieldKind::Plain),
+            (0, 59, CronFieldKind::Plain),
+            (0, 23, CronFieldKind::Plain),
+            (1, 31, CronFieldKind::Plain),
+            (1, 12, CronFieldKind::Month),
+            (0, 7, CronFieldKind::DayOfWeek),
+        ],
+        count => bail!("cron expression must have 5 or 6 fields, got {count}"),
+    };
+    for (field, &(min, max, kind)) in fields.iter().zip(specs.iter()) {
+        validate_cron_field(field, min, max, kind)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum CronFieldKind {
+    Plain,
+    Month,
+    DayOfWeek,
+}
+
+fn validate_cron_field(field: &str, min: u32, max: u32, kind: CronFieldKind) -> Result<()> {
+    for part in field.split(',') {
+        if part.is_empty() {
+            bail!("empty list item in cron field '{field}'");
+        }
+        let (range_part, step_part) = match part.split_once('/') {
+            Some((lhs, rhs)) => (lhs, Some(rhs)),
+            None => (part, None),
+        };
+        if let Some(step) = step_part {
+            let parsed_step: u32 = step
+                .parse()
+                .map_err(|_| anyhow::anyhow!("invalid cron step '{step}'"))?;
+            if parsed_step == 0 || parsed_step > max.max(1) {
+                bail!("cron step '{step}' out of range");
+            }
+        }
+        if range_part == "*" {
+            continue;
+        }
+        if let Some((start_str, end_str)) = range_part.split_once('-') {
+            let start = parse_cron_value(start_str, min, max, kind)?;
+            let end = parse_cron_value(end_str, min, max, kind)?;
+            if start > end {
+                bail!("cron range '{range_part}' start exceeds end");
+            }
+        } else {
+            let _ = parse_cron_value(range_part, min, max, kind)?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_cron_value(token: &str, min: u32, max: u32, kind: CronFieldKind) -> Result<u32> {
+    if let Ok(num) = token.parse::<u32>() {
+        if num >= min && num <= max {
+            return Ok(num);
+        }
+        bail!("cron value {num} out of range {min}..={max}");
+    }
+    let upper = token.to_ascii_uppercase();
+    let mapped = match kind {
+        CronFieldKind::Month => match upper.as_str() {
+            "JAN" => Some(1),
+            "FEB" => Some(2),
+            "MAR" => Some(3),
+            "APR" => Some(4),
+            "MAY" => Some(5),
+            "JUN" => Some(6),
+            "JUL" => Some(7),
+            "AUG" => Some(8),
+            "SEP" => Some(9),
+            "OCT" => Some(10),
+            "NOV" => Some(11),
+            "DEC" => Some(12),
+            _ => None,
+        },
+        CronFieldKind::DayOfWeek => match upper.as_str() {
+            "SUN" => Some(0),
+            "MON" => Some(1),
+            "TUE" => Some(2),
+            "WED" => Some(3),
+            "THU" => Some(4),
+            "FRI" => Some(5),
+            "SAT" => Some(6),
+            _ => None,
+        },
+        CronFieldKind::Plain => None,
+    };
+    mapped.ok_or_else(|| anyhow::anyhow!("invalid cron token '{token}'"))
+}
+
+fn parse_sub_store_action_response(status: reqwest::StatusCode, body: &str, action: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    struct ActionEnvelope {
+        status: Option<String>,
+        error: Option<ActionError>,
+    }
+    #[derive(Deserialize)]
+    struct ActionError {
+        message: Option<String>,
+        details: Option<String>,
+    }
+
+    if let Ok(parsed) = serde_json::from_str::<ActionEnvelope>(body) {
+        if parsed.status.as_deref() == Some("success") && status.is_success() {
+            return Ok(());
+        }
+        if let Some(error) = parsed.error {
+            let msg = [error.message, error.details]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join(": ");
+            if !msg.is_empty() {
+                bail!("{msg}");
+            }
+        }
+    }
+
+    if status.is_success() {
+        return Ok(());
+    }
+    bail!("Sub-Store {action} failed with status {status}")
 }

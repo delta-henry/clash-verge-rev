@@ -77,6 +77,15 @@ pub async fn list_sub_store_entries() -> CmdResult<SubStoreEntries> {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn trigger_sub_store_backup(action: String) -> CmdResult {
+    SubStoreManager::global()
+        .trigger_backup_action(&action)
+        .await
+        .with_error_code("SUB_STORE_BACKUP_ACTION_FAILED")
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn import_sub_store_profile(
     kind: String,
     name: String,

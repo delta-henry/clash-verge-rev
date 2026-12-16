@@ -198,6 +198,8 @@ export const commands = {
     __TAURI_INVOKE<SubStoreStatus_Serialize>('download_sub_store_node'),
   listSubStoreEntries: () =>
     __TAURI_INVOKE<SubStoreEntries_Serialize>('list_sub_store_entries'),
+  triggerSubStoreBackup: (action: string) =>
+    __TAURI_INVOKE<null>('trigger_sub_store_backup', { action }),
   importSubStoreProfile: (
     kind: string,
     name: string,

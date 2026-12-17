@@ -26,6 +26,8 @@
 <details>
 <summary><strong> 🐞 修复问题 </strong></summary>
 
+- 修复「代理」页滚动时卡片跳动、切换标签后滚动位置丢失
+- 修复全局模式下首次点击 `GLOBAL` 工具栏时卡片自动收起
 
 </details>
 
@@ -39,6 +41,7 @@
 <details>
 <summary><strong> 🚀 优化改进 </strong></summary>
 
+- 优化「选择节点时联动代理组」：改为默认关闭，可在「杂项设置」开启
 - 优化「连接」页表格排序：切换页面或重启后保留排序列和方向
 
 </details>

@@ -24,8 +24,9 @@ const HEAD_STATE_KEY = 'proxy-head-state'
 const EMPTY_STORAGE: HeadStateStorage = {}
 const EMPTY_PROFILE: ProfileHeadState = {}
 
+// `open` stays unset so cards that expand by default are not collapsed when
+// another field is first saved.
 export const DEFAULT_STATE: HeadState = {
-  open: false,
   showType: true,
   sortType: 0,
   filterText: '',

@@ -36,7 +36,7 @@ const buildInitialValues = (verge?: IVergeConfig | null) => ({
   appLogMaxSize: verge?.app_log_max_size ?? 128,
   appLogMaxCount: verge?.app_log_max_count ?? 8,
   autoCloseConnection: verge?.auto_close_connection ?? true,
-  autoSwitchSelectorGroup: verge?.auto_switch_selector_group ?? true,
+  autoSwitchSelectorGroup: verge?.auto_switch_selector_group ?? false,
   autoCheckUpdate: verge?.auto_check_update ?? true,
   enableBuiltinEnhanced: verge?.enable_builtin_enhanced ?? true,
   proxyLayoutColumn: verge?.proxy_layout_column || 6,

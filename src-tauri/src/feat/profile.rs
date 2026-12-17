@@ -61,7 +61,7 @@ async fn follow_group_selection(group_name: &str) -> Option<std::string::String>
         .await
         .data_arc()
         .auto_switch_selector_group
-        .unwrap_or(true)
+        .unwrap_or(false)
     {
         return None;
     }

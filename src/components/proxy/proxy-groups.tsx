@@ -548,16 +548,12 @@ function NormalProxyGroups(props: { mode: string }) {
         let changed = false
         const visible = visibleCardKeysRef.current
         for (const entry of entries) {
+          // Never un-mark a card: swapping its body back to the estimated-height
+          // placeholder shifts the cards that are still on screen.
           const key = (entry.target as HTMLElement).dataset.visKey
-          if (!key) continue
-          if (entry.isIntersecting) {
-            if (!visible.has(key)) {
-              visible.add(key)
-              changed = true
-            }
-          } else if (visible.delete(key)) {
-            changed = true
-          }
+          if (!key || !entry.isIntersecting || visible.has(key)) continue
+          visible.add(key)
+          changed = true
         }
         if (changed && rafId === null) {
           rafId = requestAnimationFrame(flushVisible)
@@ -636,13 +632,18 @@ function NormalProxyGroups(props: { mode: string }) {
     const element = scrollRef.current
     if (!element) return
 
+    // On a tab switch the element already holds the next tab's position by the
+    // time this effect cleans up, so track the last one belonging to this tab.
+    let lastScrollTop = element.scrollTop
     const handleScroll = () => {
-      saveScrollPositionThrottled(element.scrollTop)
+      lastScrollTop = element.scrollTop
+      saveScrollPositionThrottled(lastScrollTop)
     }
 
     element.addEventListener('scroll', handleScroll, { passive: true })
     return () => {
-      saveScrollPosition(element.scrollTop)
+      saveScrollPositionThrottled.cancel()
+      saveScrollPosition(lastScrollTop)
       element.removeEventListener('scroll', handleScroll)
     }
   }, [saveScrollPosition, saveScrollPositionThrottled])

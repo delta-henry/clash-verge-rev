@@ -26,6 +26,8 @@
 <details>
 <summary><strong> 🐞 修复问题 </strong></summary>
 
+- 修复「代理」页滚动时卡片跳动、切换标签后滚动位置丢失
+- 修复全局模式下首次点击 `GLOBAL` 工具栏时卡片自动收起
 
 </details>
 

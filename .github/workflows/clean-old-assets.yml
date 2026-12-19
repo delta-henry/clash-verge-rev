@@ -140,7 +140,7 @@ jobs:
           ASSETS_TO_DELETE=""
 
           for asset in $assets; do
-            if [[ "$asset" == *"$CURRENT_AUTOBUILD_VERSION"* ]] || [[ "$asset" == "latest.json" ]]; then
+            if [[ "$asset" == *"$CURRENT_AUTOBUILD_VERSION"* ]]; then
               ASSETS_TO_KEEP="$ASSETS_TO_KEEP$asset\n"
             else
               ASSETS_TO_DELETE="$ASSETS_TO_DELETE$asset\n"
@@ -177,7 +177,7 @@ jobs:
             FAILED_COUNT=0
             
             for asset in $assets; do
-              if [[ "$asset" == *"$CURRENT_AUTOBUILD_VERSION"* ]] || [[ "$asset" == "latest.json" ]]; then
+              if [[ "$asset" == *"$CURRENT_AUTOBUILD_VERSION"* ]]; then
                 continue
               fi
               

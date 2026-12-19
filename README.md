@@ -21,6 +21,23 @@ A Clash Meta GUI based on <a href="https://github.com/tauri-apps/tauri">Tauri</a
   <a href="./README.md">简体中文</a>
 </p>
 
+## Homebrew 安装（本仓库定制版）
+
+仅支持 Apple Silicon 的 macOS：
+
+```bash
+brew tap delta-henry/clash-verge-rev https://github.com/delta-henry/clash-verge-rev
+brew install --cask delta-henry/clash-verge-rev/clash-verge-custom
+```
+
+升级：
+
+```bash
+brew update && brew upgrade --cask clash-verge-custom
+```
+
+已经装过 Clash Verge 的，需要先卸载：官方 cask 用 `brew uninstall --cask clash-verge-rev`（不要加 `--zap`，配置会保留），手动安装的退出应用后删除 `/Applications/Clash Verge.app`。
+
 ## Preview
 
 | Dark                             | Light                             |

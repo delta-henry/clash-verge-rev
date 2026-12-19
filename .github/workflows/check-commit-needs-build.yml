@@ -108,41 +108,31 @@ jobs:
           echo "last_tauri_commit=$LAST_TAURI_COMMIT" >> $GITHUB_OUTPUT
           echo "autobuild_version=$AUTOBUILD_VERSION" >> $GITHUB_OUTPUT
 
-          echo "🔍 Checking autobuild release and latest.json..."
+          echo "🔍 Checking autobuild release assets..."
           AUTOBUILD_RELEASE_EXISTS=$(gh release view "${{ env.TAG_NAME }}" --json id -q '.id' 2>/dev/null || echo "")
 
           if [ -z "$AUTOBUILD_RELEASE_EXISTS" ]; then
             echo "✅ No autobuild release exists, build needed"
             echo "should_run=true" >> $GITHUB_OUTPUT
           else
-            LATEST_JSON_EXISTS=$(gh release view "${{ env.TAG_NAME }}" --json assets -q '.assets[] | select(.name == "latest.json") | .name' 2>/dev/null || echo "")
-            
-            if [ -z "$LATEST_JSON_EXISTS" ]; then
-              echo "✅ No latest.json found in autobuild release, build needed"
+            # AutoBuild does not publish an updater manifest; derive the built
+            # version from the Apple Silicon DMG asset name instead.
+            LATEST_VERSION=$(gh release view "${{ env.TAG_NAME }}" --json assets -q '.assets[].name' 2>/dev/null | sed -n 's/^Clash\.Verge_\(.*\)_aarch64\.dmg$/\1/p' | head -n 1 || echo "")
+
+            if [ -z "$LATEST_VERSION" ]; then
+              echo "✅ No Apple Silicon DMG found in autobuild release, build needed"
               echo "should_run=true" >> $GITHUB_OUTPUT
             else
-              echo "📥 Downloading latest.json to check version..."
-              LATEST_JSON_URL="https://github.com/${{ github.repository }}/releases/download/autobuild/latest.json"
-              
-              LATEST_JSON_CONTENT=$(curl -sL "$LATEST_JSON_URL" 2>/dev/null || echo "")
-              
-              if [ -n "$LATEST_JSON_CONTENT" ]; then
-                LATEST_VERSION=$(echo "$LATEST_JSON_CONTENT" | jq -r '.version' 2>/dev/null || echo "")
-                echo "📦 Latest autobuild version: $LATEST_VERSION"
-                
-                LATEST_COMMIT=$(echo "$LATEST_VERSION" | sed -n 's/.*+autobuild\.[0-9]\{4\}\.\([a-f0-9]*\)$/\1/p' || echo "")
-                echo "📝 Latest autobuild commit: $LATEST_COMMIT"
-                
-                if [ "$LAST_TAURI_COMMIT" != "$LATEST_COMMIT" ]; then
-                  echo "✅ Tauri commit hash mismatch ($LAST_TAURI_COMMIT != $LATEST_COMMIT), build needed"
-                  echo "should_run=true" >> $GITHUB_OUTPUT
-                else
-                  echo "❌ Same Tauri commit hash ($LAST_TAURI_COMMIT), no build needed"
-                  echo "should_run=false" >> $GITHUB_OUTPUT
-                fi
-              else
-                echo "⚠️  Failed to download or parse latest.json, build needed"
+              echo "📦 Latest autobuild version: $LATEST_VERSION"
+              LATEST_COMMIT=$(echo "$LATEST_VERSION" | sed -n 's/.*+autobuild\.[0-9]\{4\}\.\([a-f0-9]*\)$/\1/p' || echo "")
+              echo "📝 Latest autobuild commit: $LATEST_COMMIT"
+
+              if [ "$LAST_TAURI_COMMIT" != "$LATEST_COMMIT" ]; then
+                echo "✅ Tauri commit hash mismatch ($LAST_TAURI_COMMIT != $LATEST_COMMIT), build needed"
                 echo "should_run=true" >> $GITHUB_OUTPUT
+              else
+                echo "❌ Same Tauri commit hash ($LAST_TAURI_COMMIT), no build needed"
+                echo "should_run=false" >> $GITHUB_OUTPUT
               fi
             fi
           fi

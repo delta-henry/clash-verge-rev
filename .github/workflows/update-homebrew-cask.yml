@@ -1,0 +1,107 @@
+name: Update Homebrew Cask
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Custom release tag to use, for example v2.6.1-custom.20261218
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-homebrew-cask
+  cancel-in-progress: false
+
+jobs:
+  update-cask:
+    name: Update clash-verge-custom
+    runs-on: ubuntu-latest
+    env:
+      TAG_NAME: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+      CASK_FILE: Casks/clash-verge-custom.rb
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Download Apple Silicon release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$TAG_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-custom\.([0-9]+)$ ]]; then
+            echo "VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+            echo "BUILD=${BASH_REMATCH[2]}" >> "$GITHUB_ENV"
+          else
+            echo "Unsupported custom release tag: $TAG_NAME" >&2
+            exit 1
+          fi
+
+          asset_name=$(gh release view "$TAG_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '.assets[] | select(.name | endswith("_aarch64.dmg")) | .name' | head -n 1)
+          if [ -z "$asset_name" ]; then
+            echo "No Apple Silicon DMG found in release $TAG_NAME" >&2
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/homebrew-cask"
+          gh release download "$TAG_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "$asset_name" \
+            --dir "$RUNNER_TEMP/homebrew-cask"
+
+          sha256=$(sha256sum "$RUNNER_TEMP/homebrew-cask/$asset_name" | awk '{print $1}')
+          echo "SHA256=$sha256" >> "$GITHUB_ENV"
+
+      - name: Update Cask metadata
+        run: |
+          python3 - "$CASK_FILE" "$VERSION" "$BUILD" "$SHA256" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          path, version, build, sha256 = sys.argv[1:]
+          text = Path(path).read_text()
+          text, version_count = re.subn(
+              r'(?m)^  version "[^"]+"$',
+              f'  version "{version},{build}"',
+              text,
+              count=1,
+          )
+          text, sha_count = re.subn(
+              r'(?m)^  sha256 "[^"]+"$',
+              f'  sha256 "{sha256}"',
+              text,
+              count=1,
+          )
+          if version_count != 1 or sha_count != 1:
+              raise SystemExit("Cask metadata layout did not match the expected format")
+          Path(path).write_text(text)
+          PY
+
+      - name: Validate Cask syntax
+        run: ruby -c "$CASK_FILE"
+
+      - name: Commit and push Cask update
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- "$CASK_FILE"; then
+            echo "Cask is already up to date"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$CASK_FILE"
+          git commit -m "chore(homebrew): update clash-verge-custom to ${VERSION},${BUILD}"
+          git push origin "HEAD:${{ github.event.repository.default_branch }}"

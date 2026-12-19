@@ -182,9 +182,21 @@ struct FieldFingerprints {
 }
 
 fn fingerprint(value: Option<&Value>) -> Option<u64> {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
     let value = value?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hasher);
+    // A script can return an unchanged setting such as 60.0 as the integer 60.
+    if let Value::Number(number) = value
+        && number.is_f64()
+        && let Some(value) = number.as_f64()
+        && value.abs() <= MAX_SAFE_INTEGER
+        && value.fract() == 0.0
+    {
+        Value::from(value as i64).hash(&mut hasher);
+    } else {
+        value.hash(&mut hasher);
+    }
     Some(hasher.finish())
 }
 
@@ -1190,6 +1202,34 @@ mod tests {
 
     fn mapping(yaml: &str) -> serde_yaml_ng::Mapping {
         serde_yaml_ng::from_str(yaml).expect("test config should be valid")
+    }
+
+    #[test]
+    fn fingerprint_treats_safe_integer_float_as_the_same_value() {
+        let integer = serde_yaml_ng::Value::from(60_i64);
+        let float = serde_yaml_ng::Value::from(60.0_f64);
+        assert_eq!(super::fingerprint(Some(&integer)), super::fingerprint(Some(&float)));
+
+        let max_safe_integer = serde_yaml_ng::Value::from(9_007_199_254_740_991_i64);
+        let max_safe_float = serde_yaml_ng::Value::from(9_007_199_254_740_991.0_f64);
+        assert_eq!(
+            super::fingerprint(Some(&max_safe_integer)),
+            super::fingerprint(Some(&max_safe_float))
+        );
+    }
+
+    #[test]
+    fn fingerprint_does_not_normalize_fractions_or_unsafe_integers() {
+        let integer = serde_yaml_ng::Value::from(60_i64);
+        let fraction = serde_yaml_ng::Value::from(60.5_f64);
+        assert_ne!(super::fingerprint(Some(&integer)), super::fingerprint(Some(&fraction)));
+
+        let unsafe_integer = serde_yaml_ng::Value::from(9_007_199_254_740_992_i64);
+        let unsafe_float = serde_yaml_ng::Value::from(9_007_199_254_740_992.0_f64);
+        assert_ne!(
+            super::fingerprint(Some(&unsafe_integer)),
+            super::fingerprint(Some(&unsafe_float))
+        );
     }
 
     fn apply_script_fixture(script: String, input: serde_json::Value, _: String) -> Ready<ScriptOutcome> {

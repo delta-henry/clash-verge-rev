@@ -1,6 +1,6 @@
 cask "clash-verge-custom" do
-  version "2.6.1,20261218"
-  sha256 "545a86a3252c701b62bf7e26ddfc72a7e729bd5a816b7bc65f04ec1a6990bf1f"
+  version "2.6.1,20261221"
+  sha256 "339c9814c936df6d956685df9777a2bf10845018346f4268cb4226f55938c780"
 
   url "https://github.com/delta-henry/clash-verge-rev/releases/download/v#{version.csv.first}-custom.#{version.csv.second}/Clash.Verge_#{version.csv.first}_aarch64.dmg"
   name "Clash Verge Rev (Custom)"

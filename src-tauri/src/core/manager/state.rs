@@ -20,7 +20,6 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 use tauri_plugin_mihomo::MihomoExt as _;
-use tauri_plugin_shell::ShellExt as _;
 use tauri_plugin_shell::process::CommandChild;
 use tokio::task::{JoinError, JoinHandle};
 
@@ -65,7 +64,6 @@ where
 {
     let attempts = NonZeroUsize::new(attempts).ok_or_else(|| anyhow::anyhow!("service start failed"))?;
     retry(RetryPolicy::fixed(attempts, retry_delay), |attempt| {
-        // The Windows Service IPC future would otherwise inflate every enclosing lifecycle future.
         let future = Box::pin(start());
         async move {
             future.await.map_err(|error| {
@@ -91,9 +89,7 @@ where
 }
 
 impl CoreManager {
-    /// Restores profile selections before callers enable the system proxy.
-    /// The bounded first pass continues in the background, and later calls supersede earlier ones.
-    async fn restore_selected_nodes(&self) {
+    pub(super) async fn restore_selected_nodes(&self) {
         if PROFILE_SELECTIONS_PENDING_COMMIT
             .try_with(|pending| *pending)
             .unwrap_or(false)
@@ -215,7 +211,6 @@ impl CoreManager {
         };
         #[cfg(not(target_os = "windows"))]
         let config_file = Config::generate_file().await?;
-        let app_handle = handle::Handle::app_handle();
         let clash_core = Config::verge().await.latest_arc().get_valid_clash_core();
         let config_dir = dirs::app_home_dir()?;
         #[cfg(unix)]
@@ -223,9 +218,7 @@ impl CoreManager {
 
         #[cfg(unix)]
         let previous_mask = unsafe { tauri_plugin_clash_verge_sysinfo::libc::umask(0o077) };
-        let command = app_handle
-            .shell()
-            .sidecar(clash_core.as_str())
+        let command = super::core_command(clash_core.as_str())
             .map_err(|error| anyhow::anyhow!("failed to build sidecar command for core {clash_core:?}: {error:#}"))?;
         let command = command.args([
             "-d",
@@ -349,8 +342,6 @@ impl CoreManager {
         Ok(())
     }
 
-    /// Terminates the sidecar after its caller has successfully cleared the
-    /// system proxy.
     pub(super) async fn stop_core_by_sidecar_unprepared(&self) -> Result<()> {
         let process = self.sidecar.lock().process.take();
         if let Some(process) = process {
@@ -393,7 +384,6 @@ impl CoreManager {
 
     #[tracing::instrument(skip_all, level = "info", fields(config_file = %config_file.display()))]
     pub(super) async fn start_core_by_service_with_config(&self, config_file: &Path) -> Result<()> {
-        // 交接时等待 sidecar 释放 ext-controller 通道。
         #[cfg(target_os = "windows")]
         {
             use crate::constants::timing;
@@ -443,15 +433,6 @@ impl CoreManager {
     }
 }
 
-/// Drops a `cache.db` the current user cannot write before handing the directory to the core.
-///
-/// mihomo keeps `profile.store-selected` in `cache.db` inside its data directory. Service builds
-/// before the runtime staging rework ran the core as root against this same directory without a
-/// umask, leaving the file as `root:staff 0644`: still readable, so the core loads stale
-/// selections, but never writable again, so it silently stops recording new ones. Nothing
-/// repairs it either, because the service-side cleanup only runs inside the service. Removing it
-/// lets the core recreate the cache under the current user; the fake-ip leases and frozen
-/// selections that go with it could not be updated anyway.
 #[cfg(unix)]
 fn discard_unwritable_core_cache(config_dir: &Path) {
     let cache = config_dir.join("cache.db");
@@ -732,7 +713,6 @@ mod tests {
 
     #[test]
     fn returns_err_for_invalid_pid() {
-        // Windows PIDs are multiples of four; this one is effectively impossible.
         let result = create_and_assign_sidecar_job(0xFFFF_FFFC);
         assert!(result.is_err(), "expected Err for a non-existent PID");
     }

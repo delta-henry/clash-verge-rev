@@ -36,6 +36,7 @@ const FALLBACK_NODE_VERSION: &str = "v22.15.0";
 const DEFAULT_BACKEND_PORT: u16 = 38324;
 const DEFAULT_FRONTEND_PORT: u16 = 14122;
 const PORT_SCAN_LIMIT: u16 = 200;
+const DOWNLOAD_STALL_SECS: u64 = 30;
 const MAX_ASSET_BYTES: usize = 32 * 1024 * 1024;
 const MAX_NODE_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LOG_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -1222,7 +1223,10 @@ async fn download_with_fallback(url: &str, max_bytes: usize) -> Result<Vec<u8>> 
     let mut last_error = None;
 
     for proxy in proxies {
-        match network.get_bytes(url, proxy, Some(120), max_bytes).await {
+        match network
+            .get_bytes(url, proxy, DOWNLOAD_STALL_SECS, max_bytes, &|_, _| {})
+            .await
+        {
             Ok(bytes) => return Ok(bytes),
             Err(err) => {
                 logging!(

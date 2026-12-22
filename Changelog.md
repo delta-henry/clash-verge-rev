@@ -18,10 +18,12 @@
      - platform entries sit under their platform heading (bold, emoji
        prefixed, ordered Windows/macOS/Linux, combined for pairs like
        macOS/Linux) at the end of their section;
-       scripts-workflow/group_platforms.sh regroups, --check verifies
+       scripts/release/group-platforms.sh regroups, --check verifies
      HTML comments are stripped by the update dialog's sanitizer and hidden on
      GitHub, so they never reach users. -->
 ## v2.6.1
+
+- **Mihomo 内核升级至 v1.19.35**
 
 <details>
 <summary><strong> 🐞 修复问题 </strong></summary>
@@ -30,12 +32,20 @@
 - 修复「代理」页滚动时卡片跳动、切换标签后滚动位置丢失
 - 修复全局模式下首次点击 `GLOBAL` 工具栏时卡片自动收起
 
+**🍎 macOS**
+
+- 修复 macOS 关闭主窗口时系统菜单栏上下跳动
+- 修复 macOS 托盘图标过大
+
 </details>
 
 <details>
 <summary><strong> ✨ 新增功能 </strong></summary>
 
+- 新增按订阅和代理组保存的代理链，可像普通节点一样切换并直接替换链中节点
+- 新增「代理链概览」，可查看已启用的分组、全部断开或清理未使用的代理链
 - 新增「连接」页按链路中的代理组名或节点名搜索连接
+- 新增 Tailscale 支持，可在「流量隧道管理」中配置专网分流，也可让出口节点接管兜底流量或全部流量
 
 </details>
 
@@ -43,6 +53,10 @@
 <summary><strong> 🚀 优化改进 </strong></summary>
 
 - 优化「选择节点时联动代理组」：改为默认关闭，可在「杂项设置」开启
+- 优化订阅下载：响应大小上限由 4 MiB 提高至 8 MiB
+- 优化「链式代理」风险提示，已有代理链连接时再次进入不再弹窗
+- 优化代理链，断开后自动移除运行配置中的对应节点，保留已保存的链路
 - 优化「连接」页表格排序：切换页面或重启后保留排序列和方向
+- 优化安装包体积：不再内置 Mihomo Alpha 内核，首次切换时提示下载并显示进度
 
 </details>

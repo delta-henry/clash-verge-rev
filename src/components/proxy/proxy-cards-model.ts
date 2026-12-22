@@ -4,6 +4,7 @@ import type {
 } from '@/services/bindings'
 import {
   getRecord,
+  isChainNodeName,
   resolveMember,
   type ProxyGroupView,
   type ProxyNodeView,
@@ -168,7 +169,7 @@ export function buildProviderCardEntries(
   const seenRecordIds = new Set<string>()
   const pushIfValid = (node: ProxyNodeView | undefined) => {
     if (!node || seenRecordIds.has(node.recordId)) return
-    if (PRESET_PROXY_NAMES.has(node.name)) return
+    if (PRESET_PROXY_NAMES.has(node.name) || isChainNodeName(node.name)) return
     seenRecordIds.add(node.recordId)
     collected.push(node)
   }

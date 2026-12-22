@@ -2,6 +2,7 @@ import { memo, useCallback, useRef, useSyncExternalStore } from 'react'
 
 import delayManager from '@/services/delay'
 import {
+  isIdleChain,
   isInteractableMember,
   memberDetails,
   type ResolvedProxyMember,
@@ -47,7 +48,8 @@ export const ProxyNodeCard = memo(function ProxyNodeCard({
   const details = memberDetails(member)
   const unresolved = member.kind === 'unresolved'
   const name = member.ref.name
-  const isPreset = unresolved || PRESET_PROXY_NAMES.has(name)
+  const isPreset =
+    unresolved || isIdleChain(member) || PRESET_PROXY_NAMES.has(name)
   const rawType = unresolved ? member.ref.reason : (details?.type ?? '')
   const now = member.kind === 'group' ? member.group.now : undefined
 

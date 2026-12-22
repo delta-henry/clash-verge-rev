@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn refresh_checks_source_before_merging_metadata() -> Result<(), Box<dyn std::error::Error>> {
         let mut item: PrfItem = serde_yaml_ng::from_str(
-            "type: remote\nhome: old\noption: {allow_auto_update: false, timeout_seconds: 5, update_interval: 0}",
+            "type: remote\nhome: old\noption: {allow_auto_update: false, timeout_seconds: 5, update_interval: 0, sub_store: true}",
         )?;
         assert!(item.remote_update(false).is_err());
         item.url = Some("new".into());
@@ -219,6 +219,7 @@ mod tests {
         let options = PrfOption::for_remote(item.option.as_ref(), Some(60));
         assert_eq!(options.update_interval, Some(0));
         assert_eq!(options.allow_auto_update, Some(false));
+        assert_eq!(options.sub_store, Some(true));
         assert_eq!(options.timeout_seconds, None);
         assert!(item.apply_remote_refresh("old", None, None, 1, &options).is_err());
         assert_eq!(item.home.as_deref(), Some("old"));

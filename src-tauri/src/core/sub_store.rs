@@ -37,6 +37,7 @@ const DEFAULT_BACKEND_PORT: u16 = 38324;
 const DEFAULT_FRONTEND_PORT: u16 = 14122;
 const PORT_SCAN_LIMIT: u16 = 200;
 const DOWNLOAD_STALL_SECS: u64 = 30;
+const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
 const MAX_ASSET_BYTES: usize = 32 * 1024 * 1024;
 const MAX_NODE_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_LOG_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -1223,10 +1224,11 @@ async fn download_with_fallback(url: &str, max_bytes: usize) -> Result<Vec<u8>> 
     let mut last_error = None;
 
     for proxy in proxies {
-        match network
-            .get_bytes(url, proxy, DOWNLOAD_STALL_SECS, max_bytes, &|_, _| {})
+        let download = network.get_bytes(url, proxy, DOWNLOAD_STALL_SECS, max_bytes, &|_, _| {});
+        let result = tokio::time::timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS), download)
             .await
-        {
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("download timed out after {DOWNLOAD_TIMEOUT_SECS} s")));
+        match result {
             Ok(bytes) => return Ok(bytes),
             Err(err) => {
                 logging!(

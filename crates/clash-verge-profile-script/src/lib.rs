@@ -7,9 +7,9 @@ use std::rc::Rc;
 use tristr::alias::String;
 
 const MAX_OUTPUTS: usize = 1000;
-const MAX_OUTPUT_SIZE: usize = 1024 * 1024; // 1MB
+const MAX_OUTPUT_SIZE: usize = 1024 * 1024;
 const MAX_PROFILE_NAME_BYTES: usize = 1024;
-const MAX_JSON_SIZE: usize = 10 * 1024 * 1024; // 10MB
+const MAX_JSON_SIZE: usize = 10 * 1024 * 1024;
 const MAX_LOOP_ITERATIONS: u64 = 10_000_000;
 const SCRIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -63,7 +63,6 @@ pub async fn execute(script: String, config: serde_json::Value, name: String) ->
     }
 }
 
-/// Console logs survive every failure path.
 fn eval_script(script: &str, config_json: &serde_json::Value, name: &String) -> EvalOutcome {
     let mut context = Context::default();
 
@@ -157,7 +156,6 @@ fn eval_script(script: &str, config_json: &serde_json::Value, name: &String) -> 
             return bail("Script execution failed".to_owned());
         }
     };
-    // The JS wrapper funnels exceptions into a marker string; surface its text.
     if result.is_string() {
         let text = result
             .to_string(&mut context)
@@ -215,29 +213,29 @@ fn into_script_mapping(fields: serde_json::Map<std::string::String, JsonValue>) 
 fn into_yaml_value(value: JsonValue) -> YamlValue {
     match value {
         JsonValue::Null => YamlValue::Null,
-        JsonValue::Bool(value) => YamlValue::Bool(value),
-        JsonValue::String(value) => YamlValue::String(value),
-        JsonValue::Number(value) => into_yaml_number(value),
+        JsonValue::Bool(b) => YamlValue::Bool(b),
+        JsonValue::String(s) => YamlValue::String(s),
+        JsonValue::Number(n) => into_yaml_number(n),
         JsonValue::Array(items) => YamlValue::Sequence(items.into_iter().map(into_yaml_value).collect()),
         JsonValue::Object(fields) => YamlValue::Mapping(into_script_mapping(fields)),
     }
 }
 
 fn into_yaml_number(number: serde_json::Number) -> YamlValue {
-    if let Some(value) = number.as_i64() {
-        return YamlValue::from(value);
+    if let Some(i) = number.as_i64() {
+        return YamlValue::from(i);
     }
-    if let Some(value) = number.as_u64() {
-        return YamlValue::from(value);
+    if let Some(u) = number.as_u64() {
+        return YamlValue::from(u);
     }
 
     // Boa can store computed integers as Float64, but Mihomo rejects ports like 27295.0.
     const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-    let value = number.as_f64().expect("Boa JSON numbers fit in f64");
-    if value.abs() <= MAX_SAFE_INTEGER && value.fract() == 0.0 {
-        YamlValue::from(value as i64)
+    let f = number.as_f64().expect("Boa JSON numbers fit in f64");
+    if f.abs() <= MAX_SAFE_INTEGER && f.fract() == 0.0 {
+        YamlValue::from(f as i64)
     } else {
-        YamlValue::from(value)
+        YamlValue::from(f)
     }
 }
 

@@ -5,6 +5,7 @@ import {
 } from 'tauri-plugin-mihomo-api'
 
 import {
+  isIdleChain,
   memberDetails,
   providerNameOf,
   type InteractableProxyMember,
@@ -47,7 +48,6 @@ class DelayManager {
   private itemListeners = new Map<string, Set<() => void>>()
 
   private groupListenerMap = new Map<string, Set<() => void>>()
-  // Consumers compare snapshot identity; replace it only when the group settles.
   private groupSnapshots = new Map<string, DelaySnapshot>()
   private groupSetSnapshots = new Map<
     string,
@@ -174,7 +174,6 @@ class DelayManager {
     this.scheduleGroupFlush()
   }
 
-  /** Cached set snapshot for `useSyncExternalStore` identity comparisons. */
   groupsDelays(groupKey: string): ReadonlyMap<string, DelaySnapshot> {
     const cached = this.groupSetSnapshots.get(groupKey)
     if (cached) return cached
@@ -187,7 +186,6 @@ class DelayManager {
     return snapshots
   }
 
-  /** Cached group snapshot whose identity changes only when that group settles. */
   groupDelays(group: string): DelaySnapshot {
     const existing = this.groupSnapshots.get(group)
     if (existing) return existing
@@ -299,8 +297,6 @@ class DelayManager {
       return undefined
     }
 
-    // Entries are replaced, never mutated, so the cached object is shared
-    // directly; readers treat it as immutable.
     return entry
   }
 
@@ -310,7 +306,7 @@ class DelayManager {
   }
 
   getDelayFix(member: ResolvedProxyMember, group: string) {
-    if (member.kind === 'unresolved') return -1
+    if (member.kind === 'unresolved' || isIdleChain(member)) return -1
     const details = memberDetails(member)
     const name = member.ref.name
     const update = this.getDelayUpdate(name, group)
@@ -335,13 +331,11 @@ class DelayManager {
     return delayProxyByName(name, url, timeout)
   }
 
-  /** A single test may notify immediately; a batch defers notification until it settles. */
   async checkDelay(
     member: InteractableProxyMember,
     group: string,
     timeout: number,
   ): Promise<DelayUpdate> {
-    // Entry points own the pending mark; measureDelay only writes results.
     this.setDelay(member.ref.name, group, -2)
     const update = await this.measureDelay(member, group, timeout)
     this.queueGroupNotification(group)
@@ -375,7 +369,6 @@ class DelayManager {
         ])
 
       let result = await attempt()
-      // Retried once before anything is published, so a transient failure never surfaces.
       if (classifyDelay(result.delay, timeout) === 'timeout') {
         onRetry?.()
         result = await attempt()
@@ -420,11 +413,12 @@ class DelayManager {
   }
 
   async checkListDelay(
-    proxies: InteractableProxyMember[],
+    members: InteractableProxyMember[],
     group: string,
     timeout: number,
     concurrency = 36,
   ) {
+    const proxies = members.filter((member) => !isIdleChain(member))
     debugLog(
       `[DelayManager] 批量测试延迟开始，组: ${group}, 数量: ${proxies.length}, 并发数: ${concurrency}`,
     )
@@ -442,20 +436,16 @@ class DelayManager {
       const currMember = proxies[index++]
       if (!currMember) return
       const currName = currMember.ref.name
-      // A retry frees its slot so dead nodes do not halve the throughput.
       let next: Promise<void> | undefined
 
       try {
-        // Stagger requests so a batch does not hit the core at once.
         if (index > 1) {
           await new Promise((resolve) =>
             setTimeout(resolve, Math.random() * 200),
           )
         }
 
-        // Do not reorder a list around the pointer while batch results are arriving.
         await this.measureDelay(currMember, group, timeout, () => {
-          // Bounds a batch to twice its concurrency.
           if (detached >= actualConcurrency) return
           detached++
           next = help()
@@ -483,7 +473,6 @@ class DelayManager {
     try {
       await Promise.all(promiseList)
     } finally {
-      // Always release the batch and notify; otherwise failures leave stale sort state.
       const remaining = (this.activeBatches.get(group) ?? 1) - 1
       if (remaining > 0) {
         this.activeBatches.set(group, remaining)
@@ -533,6 +522,7 @@ class DelayManager {
       let groupTaskCount = 0
 
       for (const member of entry.proxies) {
+        if (isIdleChain(member)) continue
         const name = member.ref.name
         const providerName =
           member.kind === 'node' ? providerNameOf(member.node) : undefined

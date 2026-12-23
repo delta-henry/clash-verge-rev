@@ -1,15 +1,18 @@
 import BoltRounded from '@mui/icons-material/BoltRounded'
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded'
 import InboxRounded from '@mui/icons-material/InboxRounded'
+import LinkRounded from '@mui/icons-material/LinkRounded'
 import { Box, Typography } from '@mui/material'
 import { memo, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useGroupDelaySnapshot } from '@/hooks/use-group-delays'
 import { useIconCache } from '@/hooks/use-icon-cache'
+import type { ProxyChain_Serialize as SavedChain } from '@/services/bindings'
 import delayManager from '@/services/delay'
 import {
   findCurrentGroupMember,
+  isChainActive,
   type ProxyGroupView,
   type ProxyViewV1,
   type ResolvedProxyMember,
@@ -35,6 +38,7 @@ import {
 interface Props {
   proxyView: ProxyViewV1
   group: ProxyGroupView
+  chain?: SavedChain
   groupByName: ReadonlyMap<string, ProxyGroupView>
   headState: HeadState
   isOpen: boolean
@@ -56,6 +60,7 @@ const SELECTABLE_GROUP_TYPES = new Set(['Selector', 'URLTest', 'Fallback'])
 export const ProxyGroupCard = memo(function ProxyGroupCard({
   proxyView,
   group,
+  chain,
   groupByName,
   headState,
   isOpen,
@@ -90,9 +95,11 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
     [proxyView, group],
   )
 
+  const activeChain = chain && isChainActive(group, chain) ? chain : undefined
   const selectedChain = useMemo(
-    () => resolveSelectedChain(proxyView, group, groupByName),
-    [proxyView, group, groupByName],
+    () =>
+      activeChain?.nodes ?? resolveSelectedChain(proxyView, group, groupByName),
+    [activeChain, proxyView, group, groupByName],
   )
 
   const activeMember = useMemo(
@@ -242,6 +249,13 @@ export const ProxyGroupCard = memo(function ProxyGroupCard({
               <span className="cvr-proxy-card__title" title={group.name}>
                 {group.name}
               </span>
+              {activeChain && (
+                <LinkRounded
+                  color="primary"
+                  sx={{ fontSize: 16, flexShrink: 0 }}
+                  titleAccess={t('proxies.page.actions.toggleChain')}
+                />
+              )}
               <span className="cvr-proxy-card__type">
                 {formatProxyType(group.type)} · {group.members.length}
               </span>

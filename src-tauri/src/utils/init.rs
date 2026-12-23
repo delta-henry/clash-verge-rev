@@ -1,8 +1,5 @@
 use crate::{
-    config::{
-        Config, IClashTemp, IProfiles, IVerge,
-        profiles::{raise_short_update_intervals, save_profiles},
-    },
+    config::{Config, IClashTemp, IProfiles, IVerge, profiles::save_profiles},
     constants,
     core::handle,
     logging,
@@ -269,7 +266,7 @@ pub async fn migrate_short_update_intervals() -> Result<()> {
             if profiles.items.is_none() {
                 anyhow::bail!("profiles.yaml was not loaded; refusing to record the migration as done");
             }
-            let raised = raise_short_update_intervals(&mut profiles, min);
+            let raised = profiles.raise_short_update_intervals(min);
             if raised > 0 {
                 save_profiles(&profiles).await?;
             }
@@ -487,7 +484,6 @@ async fn initialize_config_files() -> Result<()> {
     Ok(())
 }
 
-/// Initializes configuration required before Tauri setup.
 pub async fn init_config() -> Result<()> {
     #[cfg(target_os = "macos")]
     migrate_legacy_macos_logs().await?;
@@ -506,12 +502,10 @@ pub async fn init_config() -> Result<()> {
     Ok(())
 }
 
-/// Initializes application resources after Tauri setup.
 pub async fn init_resources() -> Result<()> {
     let app_dir = dirs::app_home_dir()?;
     let res_dir = dirs::app_resources_dir()?;
 
-    // app_home is created by `ensure_directories` in `init_config`, which always runs first.
     if !res_dir.exists() {
         fs::create_dir_all(&res_dir).await?;
     }

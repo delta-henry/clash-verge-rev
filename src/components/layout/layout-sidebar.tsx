@@ -100,7 +100,6 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
     void patchVerge({ collapse_navbar: !isCollapsed })
   }, [isCollapsed, patchVerge])
 
-  // Navigation menu items
   const navMenuItems = menuOrder.map((path, index) => {
     const item = navItemMap.get(path)
     if (!item) return null
@@ -128,7 +127,6 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
 
   return (
     <div className="layout-content__left">
-      {/* Logo */}
       <div className="the-logo" data-tauri-drag-region="false">
         <div
           data-tauri-drag-region="true"
@@ -154,7 +152,6 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
         <UpdateButton className="the-newbtn" />
       </div>
 
-      {/* Edit navigation menu badge */}
       {menuUnlocked && (
         <Box
           sx={(theme) => ({
@@ -178,14 +175,12 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
         </Box>
       )}
 
-      {/* Navigation menu */}
       <List className="the-menu" onContextMenu={handleMenuContextMenu}>
         <DragDropProvider sensors={SENSORS} onDragEnd={handleMenuDragEnd}>
           {navMenuItems}
         </DragDropProvider>
       </List>
 
-      {/* Context menu */}
       <Menu
         open={Boolean(menuContextPosition)}
         onClose={handleMenuContextClose}
@@ -227,7 +222,6 @@ export const LayoutSidebar = (props: LayoutSidebarProps) => {
         </MenuItem>
       </Menu>
 
-      {/* Traffic */}
       <div className="the-traffic">
         <LayoutTraffic />
       </div>

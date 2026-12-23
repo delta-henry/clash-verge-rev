@@ -70,7 +70,6 @@ import {
   type ProxyGroupFolder,
   type ProxyViewTab,
 } from './proxy-cards-model'
-import type { ProxyChainItem } from './proxy-chain-model'
 import { ProxyEmptyState } from './proxy-empty-state'
 import {
   resolveEmptyListReason,
@@ -87,7 +86,7 @@ import {
   useHeadStateNew,
   type HeadState,
 } from './use-head-state'
-import { hasRenderableItems, useRenderList } from './use-render-list'
+import { useRenderList } from './use-render-list'
 
 const ProxyGroupsChain = lazy(() =>
   import('./proxy-groups-chain').then((m) => ({
@@ -103,8 +102,6 @@ const DEFAULT_LATENCY_TEST_URL = 'http://cp.cloudflare.com/generate_204'
 type ScrollPositions = Record<string, number>
 let scrollPositionsCache: ScrollPositions | undefined
 
-// Scroll handling runs per frame and is throttled to 500ms writes; keep the
-// parsed object so saves do not re-read and re-parse localStorage each time.
 const readScrollPositions = (): ScrollPositions | undefined => {
   if (scrollPositionsCache) return scrollPositionsCache
   try {
@@ -145,7 +142,8 @@ function useStableCallback<T extends (...args: any[]) => any>(fn: T): T {
 interface Props {
   mode: string
   isChainMode?: boolean
-  chainConfigItems?: ProxyChainItem[] | null
+  chainGroup: string
+  onGroupSelect: (name: string) => void
   onExitChainMode: () => void
 }
 
@@ -261,14 +259,10 @@ function useProxyRenderState(
   }
 }
 
-function ChainProxyGroups(props: {
-  mode: string
-  chainConfigItems?: ProxyChainItem[] | null
-  onExitChainMode: () => void
-}) {
-  const { mode, chainConfigItems, onExitChainMode } = props
+function ChainProxyGroups(props: Props & { profile: IProfileItem }) {
+  const { mode, profile, onExitChainMode, onGroupSelect } = props
   const { proxyView } = useProxiesData()
-  const [selectedGroup, setSelectedGroup] = useState<string | null>(null)
+  const selectedGroup = props.chainGroup
 
   const availableGroups = useMemo(() => {
     const groups = proxyView?.groups
@@ -278,14 +272,15 @@ function ChainProxyGroups(props: {
     )
   }, [proxyView?.groups])
 
-  const defaultRuleGroup = useMemo(() => {
-    if (mode === 'rule' && availableGroups.length > 0) {
-      return availableGroups[0].name
-    }
-    return null
-  }, [availableGroups, mode])
-
-  const activeSelectedGroup = selectedGroup ?? defaultRuleGroup
+  const activeSelectedGroup =
+    mode === 'global'
+      ? 'GLOBAL'
+      : (availableGroups.find((group) => group.name === selectedGroup)?.name ??
+        availableGroups[0]?.name ??
+        null)
+  const saved = activeSelectedGroup
+    ? profile.proxy_chains?.[activeSelectedGroup]
+    : undefined
   const {
     renderList,
     onHeadState,
@@ -399,7 +394,6 @@ function ChainProxyGroups(props: {
   }, [])
 
   const handleLocation = useStableCallback((groupName: string) => {
-    // Flat (type 1) headers such as GLOBAL carry the same live group.
     const headerIndex = renderList.findIndex(
       (e) => (e.type === 0 || e.type === 1) && e.group?.name === groupName,
     )
@@ -422,35 +416,38 @@ function ChainProxyGroups(props: {
     }
   })
 
-  if (!hasRenderableItems(renderList)) return emptyList
+  if (!activeSelectedGroup || !profile.uid || !proxyView) return emptyList
 
   return (
-    <Suspense fallback={<BaseLoading />}>
-      <ProxyGroupsChain
-        mode={mode}
-        chainConfigItems={chainConfigItems}
-        onExitChainMode={onExitChainMode}
-        availableGroups={availableGroups}
-        activeSelectedGroup={activeSelectedGroup}
-        showScrollTop={showScrollTop}
-        parentRef={parentRef}
-        totalSize={virtualizer.getTotalSize()}
-        virtualItems={virtualItems}
-        renderList={renderList}
-        activeStickyIndex={activeStickyIndex}
-        measureElement={virtualizer.measureElement}
-        onCheckAll={handleCheckAll}
-        onHeadState={onHeadState}
-        onLocation={handleLocation}
-        onGroupSelect={setSelectedGroup}
-        onScrollToTop={scrollToTop}
-      />
-    </Suspense>
+    <ProxyGroupsChain
+      mode={mode}
+      key={JSON.stringify([profile.uid, activeSelectedGroup, saved?.name])}
+      profileUid={profile.uid}
+      saved={saved}
+      onExitChainMode={onExitChainMode}
+      availableGroups={availableGroups}
+      activeSelectedGroup={activeSelectedGroup}
+      showScrollTop={showScrollTop}
+      parentRef={parentRef}
+      totalSize={virtualizer.getTotalSize()}
+      virtualItems={virtualItems}
+      renderList={renderList}
+      activeStickyIndex={activeStickyIndex}
+      measureElement={virtualizer.measureElement}
+      onCheckAll={handleCheckAll}
+      onHeadState={onHeadState}
+      onLocation={handleLocation}
+      onGroupSelect={onGroupSelect}
+      onScrollToTop={scrollToTop}
+    />
   )
 }
 
-function NormalProxyGroups(props: { mode: string }) {
-  const { mode } = props
+function NormalProxyGroups(props: {
+  mode: string
+  chains?: IProfileItem['proxy_chains']
+}) {
+  const { mode, chains } = props
   const { t } = useTranslation()
   const theme = useTheme()
   const isDark = theme.palette.mode === 'dark'
@@ -695,8 +692,8 @@ function NormalProxyGroups(props: { mode: string }) {
   }, [activeFolder, allPolicyGroups, mode, partitionedGroups])
 
   const allProviderEntries = useMemo(
-    () => buildProviderCardEntries(proxyView),
-    [proxyView],
+    () => buildProviderCardEntries(proxyView, chains),
+    [chains, proxyView],
   )
 
   const visiblePolicyGroups = useMemo(() => {
@@ -1651,6 +1648,7 @@ function NormalProxyGroups(props: { mode: string }) {
                       key={group.name}
                       proxyView={proxyView}
                       group={group}
+                      chain={chains?.[group.name]}
                       groupByName={groupByName}
                       headState={headStates[group.name] ?? DEFAULT_STATE}
                       isOpen={isGroupOpen(group)}
@@ -1772,8 +1770,8 @@ function NormalProxyGroups(props: { mode: string }) {
 }
 
 export const ProxyGroups = (props: Props) => {
-  const { mode, isChainMode = false, chainConfigItems, onExitChainMode } = props
-  const { profiles, isLoading: isProfilesLoading } = useProfiles()
+  const { mode, isChainMode = false } = props
+  const { profiles, current, isLoading: isProfilesLoading } = useProfiles()
   const { isProxyViewPending } = useProxiesData()
   const { isRunningModePending } = useSystemData()
 
@@ -1793,14 +1791,12 @@ export const ProxyGroups = (props: Props) => {
     case 'empty':
       return <ProxyEmptyState reason={listState.reason} />
     case 'render':
-      return isChainMode ? (
-        <ChainProxyGroups
-          mode={mode}
-          chainConfigItems={chainConfigItems}
-          onExitChainMode={onExitChainMode}
-        />
+      return isChainMode && current ? (
+        <Suspense fallback={<BaseLoading />}>
+          <ChainProxyGroups key={current.uid} {...props} profile={current} />
+        </Suspense>
       ) : (
-        <NormalProxyGroups mode={mode} />
+        <NormalProxyGroups mode={mode} chains={current?.proxy_chains} />
       )
   }
 }

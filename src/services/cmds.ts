@@ -6,6 +6,7 @@ import { debugLog } from '@/utils/debug'
 
 import { commands } from './bindings'
 import type {
+  ChainAction,
   DownloadEvent,
   JsonValue,
   ListenerProbe,
@@ -113,7 +114,6 @@ export async function getClashInfo() {
   return commands.getClashInfo()
 }
 
-// Fallback mode read independent of strict mihomo `/configs` deserialization.
 export async function getClashMode() {
   return commands.getClashMode()
 }
@@ -130,21 +130,12 @@ export async function getRuntimeLogs() {
   return commands.getRuntimeLogs()
 }
 
-export async function getRuntimeProxyChainConfig(proxyChainExitNode: string) {
-  return commands.getRuntimeProxyChainConfig(proxyChainExitNode)
-}
-
-export async function updateProxyChainConfigInRuntime(
-  proxyChainConfig: unknown,
+export async function setProxyChain(
+  profileUid: string,
+  groupNames: string[],
+  action: ChainAction,
 ) {
-  const outcome = await commands.updateProxyChainConfigInRuntime(
-    proxyChainConfig == null ? null : (proxyChainConfig as JsonValue),
-  )
-  if (outcome.status === 'invalid') throw new Error(outcome.message)
-  if (outcome.status === 'skipped') {
-    throw new Error(`Proxy chain validation skipped: ${outcome.reason}`)
-  }
-  return outcome
+  return commands.setProxyChain(profileUid, groupNames, action)
 }
 
 export async function patchClashConfig(payload: Partial<IConfigData>) {
@@ -153,11 +144,6 @@ export async function patchClashConfig(payload: Partial<IConfigData>) {
 
 export async function patchClashMode(payload: string) {
   return commands.patchClashMode(payload)
-}
-
-/** Sends one selection pair so the backend can merge against current profile state. */
-export async function recordSelectedNode(groupName: string, node: string) {
-  return commands.recordSelectedNode(groupName, node)
 }
 
 export async function switchProxyNode(
@@ -176,7 +162,6 @@ export async function getProxyView(): Promise<ProxyViewV1> {
   return view
 }
 
-// getClashLogs matches both patterns against every log line.
 const CLASH_LOG_REGEX = /time="(.+?)"\s+level=(.+?)\s+msg="(.+?)"/
 const CLASH_LOG_NEW_REGEX = /(.+?)\s+(.+?)\s+(.+)/
 
@@ -292,6 +277,27 @@ export async function upgradeClashCore(force = false) {
   return commands.upgradeClashCore(force)
 }
 
+export async function isClashCoreInstalled(clashCore: string) {
+  return commands.isClashCoreInstalled(clashCore)
+}
+
+export async function downloadClashCore(
+  clashCore: string,
+  onEvent: (event: DownloadEvent) => void,
+) {
+  const channel = new Channel<DownloadEvent>()
+  channel.onmessage = onEvent
+  return commands.downloadClashCore(clashCore, channel)
+}
+
+export async function cancelClashCoreDownload() {
+  return commands.cancelClashCoreDownload()
+}
+
+export async function takeCoreFallbackNotice() {
+  return commands.takeCoreFallbackNotice()
+}
+
 export async function restartApp() {
   return commands.restartApp()
 }
@@ -378,6 +384,10 @@ export async function downloadIconCache(url: string, name: string) {
   return commands.downloadIconCache(url, name)
 }
 
+export const tailscaleRouteConflicts = (
+  settings: NonNullable<IVergeConfig['tailscale']>,
+) => commands.tailscaleRouteConflicts(settings)
+
 export async function getNetworkInterfaces() {
   return commands.getNetworkInterfaces()
 }
@@ -440,8 +450,6 @@ export async function listWebDavBackup() {
 export async function listLocalBackup() {
   return commands.listLocalBackup()
 }
-
-/** Consistent core/service snapshot with backend-derived availability flags. */
 
 export const getRuntimeState = async () => {
   return commands.getRuntimeState()

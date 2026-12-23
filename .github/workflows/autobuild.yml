@@ -90,8 +90,8 @@ jobs:
 
   clean_old_assets:
     name: Clean Old Release Assets
-    needs: [check_commit, update_tag]
-    if: ${{ needs.check_commit.outputs.should_run == 'true' && needs.update_tag.result == 'success' }}
+    needs: [check_commit, autobuild-macos-arm64]
+    if: ${{ needs.check_commit.outputs.should_run == 'true' && needs.autobuild-macos-arm64.result == 'success' }}
 
     uses: ./.github/workflows/clean-old-assets.yml
     with:

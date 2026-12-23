@@ -79,6 +79,12 @@ jobs:
           echo "📋 Found assets:"
           echo "$assets" | sed 's/^/  - /'
 
+          current_dmg="Clash.Verge_${CURRENT_AUTOBUILD_VERSION}_aarch64.dmg"
+          if ! grep -Fxq -- "$current_dmg" <<< "$assets"; then
+            echo "❌ $current_dmg is not published; keeping existing assets"
+            exit 1
+          fi
+
           ASSETS_TO_KEEP=""
           ASSETS_TO_DELETE=""
 

@@ -1,10 +1,11 @@
 import type {
+  ProxyChain_Serialize as SavedChain,
   ProxyProviderVehicleType,
   ProxySubscriptionInfo,
 } from '@/services/bindings'
 import {
+  generatedChainNodeNames,
   getRecord,
-  isChainNodeName,
   resolveMember,
   type ProxyGroupView,
   type ProxyNodeView,
@@ -139,6 +140,7 @@ const toNodeOccurrence = (
 
 export function buildProviderCardEntries(
   proxyView: ProxyViewV1 | undefined,
+  chains: Record<string, SavedChain> = {},
 ): ProviderCardEntry[] {
   if (!proxyView) return []
 
@@ -165,11 +167,13 @@ export function buildProviderCardEntries(
 
   // Fallback for single-file subscriptions without proxy-providers: surface
   // inline core nodes so the Node Groups tab remains useful.
+  const generatedNames = generatedChainNodeNames(chains)
   const collected: ProxyNodeView[] = []
   const seenRecordIds = new Set<string>()
   const pushIfValid = (node: ProxyNodeView | undefined) => {
     if (!node || seenRecordIds.has(node.recordId)) return
-    if (PRESET_PROXY_NAMES.has(node.name) || isChainNodeName(node.name)) return
+    if (PRESET_PROXY_NAMES.has(node.name) || generatedNames.has(node.name))
+      return
     seenRecordIds.add(node.recordId)
     collected.push(node)
   }

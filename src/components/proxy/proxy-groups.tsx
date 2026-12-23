@@ -692,8 +692,8 @@ function NormalProxyGroups(props: {
   }, [activeFolder, allPolicyGroups, mode, partitionedGroups])
 
   const allProviderEntries = useMemo(
-    () => buildProviderCardEntries(proxyView),
-    [proxyView],
+    () => buildProviderCardEntries(proxyView, chains),
+    [chains, proxyView],
   )
 
   const visiblePolicyGroups = useMemo(() => {

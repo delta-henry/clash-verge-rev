@@ -80,6 +80,14 @@ export const chainDraftKey = (uid: string, group: string, saved?: SavedChain) =>
 
 export const isChainNodeName = (name: string) => name.startsWith('🔗\u2009')
 
+export const generatedChainNodeNames = (chains: Record<string, SavedChain>) =>
+  new Set(
+    Object.values(chains).flatMap(({ name, nodes }) => [
+      name,
+      ...nodes.slice(2).map((_, index) => `${name} · ${index + 1}`),
+    ]),
+  )
+
 export const isChainActive = (
   group: ProxyGroupView | undefined,
   chain: SavedChain,
